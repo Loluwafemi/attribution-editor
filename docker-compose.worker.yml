@@ -1,0 +1,22 @@
+services:
+  render-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    env_file:
+      - .env
+    environment:
+      DATA_MODE: live
+      NODE_ENV: production
+    init: true
+    restart: unless-stopped
+    cpus: 2.0
+    mem_limit: 4g
+    pids_limit: 128
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=2g,mode=1777

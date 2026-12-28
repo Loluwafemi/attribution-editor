@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireSession } from '@/lib/auth/request';
+import { requireScopedAccess } from '@/lib/auth/request';
 import { ASSET_KINDS, type AssetKind } from '@/lib/uploads';
 
 export async function GET(request: NextRequest) {
-  const auth = await requireSession();
+  const auth = await requireScopedAccess(request.headers, 'assets:read');
   if (!auth.ok) return auth.response;
 
   const rawKind = request.nextUrl.searchParams.get('kind');

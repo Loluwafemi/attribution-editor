@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireSession } from '@/lib/auth/request';
+import { requireRenderAccess } from '@/lib/auth/request';
 
 export async function POST(
   _request: NextRequest,
   context: { params: Promise<{ jobId: string }> },
 ) {
-  const auth = await requireSession();
+  const auth = await requireRenderAccess(_request.headers);
   if (!auth.ok) return auth.response;
 
   const { jobId } = await context.params;

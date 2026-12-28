@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, notInArray } from 'drizzle-orm';
 import { getDb } from '@/db';
 import {
   apiKeys,
@@ -26,8 +26,13 @@ import {
 } from '@/lib/drive/client';
 import { validateManifest } from '@/lib/manifest';
 import { buildWaveformExtractionJob, createPresignedPutUrl } from '@/lib/storage/s3';
+import {
+  getRenderQueue,
+  RenderQueueUnavailableError,
+} from '@/lib/render/queue';
 import { isVideoContentType } from '@/lib/uploads';
 import type { DataProviders } from './types';
+import { STAGE_PROGRESS_PCT } from '@/lib/render/state-machine';
 
 export function createLiveProviders(): DataProviders {
   return {
@@ -548,18 +553,15 @@ export function createLiveProviders(): DataProviders {
       },
       async enqueue(tenantId, input) {
         const db = getDb();
+        const project = await db
+          .select({ id: projects.id })
+          .from(projects)
+          .where(and(withTenant(projects.tenantId, tenantId), eq(projects.id, input.projectId)))
+          .limit(1);
+        if (!project[0]) throw new Error('PROJECT_NOT_FOUND');
+
         const existing = await db
-          .select({
-            id: renderJobs.id,
-            tenantId: renderJobs.tenantId,
-            projectId: renderJobs.projectId,
-            idempotencyKey: renderJobs.idempotencyKey,
-            stage: renderJobs.stage,
-            progressPct: renderJobs.progressPct,
-            outputKey: renderJobs.outputKey,
-            posterKey: renderJobs.posterKey,
-            errorCode: renderJobs.errorCode,
-          })
+          .select()
           .from(renderJobs)
           .where(
             and(
@@ -568,9 +570,7 @@ export function createLiveProviders(): DataProviders {
             ),
           )
           .limit(1);
-        if (existing[0]) {
-          return { job: existing[0], deduplicated: true };
-        }
+        if (existing[0]) return { job: existing[0], deduplicated: true };
 
         const jobId = `job_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
         const validated = validateManifest({ ...input.manifest, tenantId });
@@ -584,7 +584,10 @@ export function createLiveProviders(): DataProviders {
             manifestSnapshotJson: validated as unknown as Record<string, unknown>,
             preset: input.preset,
             stage: 'QUEUED',
-            progressPct: 5,
+            progressPct: STAGE_PROGRESS_PCT.QUEUED,
+          })
+          .onConflictDoNothing({
+            target: [renderJobs.tenantId, renderJobs.idempotencyKey],
           })
           .returning({
             id: renderJobs.id,
@@ -597,10 +600,87 @@ export function createLiveProviders(): DataProviders {
             posterKey: renderJobs.posterKey,
             errorCode: renderJobs.errorCode,
           });
+        if (!inserted[0]) {
+          const raced = await db
+            .select()
+            .from(renderJobs)
+            .where(
+              and(
+                withTenant(renderJobs.tenantId, tenantId),
+                eq(renderJobs.idempotencyKey, input.idempotencyKey),
+              ),
+            )
+            .limit(1);
+          if (!raced[0]) throw new Error('IDEMPOTENCY_LOOKUP_FAILED');
+          return { job: raced[0], deduplicated: true };
+        }
+
+        try {
+          await getRenderQueue().add(
+            'render',
+            { tenantId, jobId },
+            { jobId },
+          );
+        } catch (error) {
+          await db
+            .update(renderJobs)
+            .set({
+              stage: 'FAILED',
+              progressPct: STAGE_PROGRESS_PCT.FAILED,
+              errorCode: 'QUEUE_ENQUEUE_FAILED',
+              errorMessage: error instanceof Error ? error.message : 'Redis queue unavailable',
+              updatedAt: new Date(),
+            })
+            .where(and(withTenant(renderJobs.tenantId, tenantId), eq(renderJobs.id, jobId)));
+          throw new RenderQueueUnavailableError({
+            cause: error instanceof Error ? error : undefined,
+          });
+        }
         return { job: inserted[0], deduplicated: false };
       },
       async cancel(tenantId, jobId) {
         const db = getDb();
+        const existing = await db
+          .select({ stage: renderJobs.stage })
+          .from(renderJobs)
+          .where(and(withTenant(renderJobs.tenantId, tenantId), eq(renderJobs.id, jobId)))
+          .limit(1);
+        if (!existing[0]) return null;
+        if (existing[0].stage === 'COMPLETED' || existing[0].stage === 'FAILED') {
+          const terminal = await db
+            .select({
+              id: renderJobs.id,
+              tenantId: renderJobs.tenantId,
+              projectId: renderJobs.projectId,
+              idempotencyKey: renderJobs.idempotencyKey,
+              stage: renderJobs.stage,
+              progressPct: renderJobs.progressPct,
+              outputKey: renderJobs.outputKey,
+              posterKey: renderJobs.posterKey,
+              errorCode: renderJobs.errorCode,
+            })
+            .from(renderJobs)
+            .where(and(withTenant(renderJobs.tenantId, tenantId), eq(renderJobs.id, jobId)))
+            .limit(1);
+          return terminal[0] ?? null;
+        }
+
+        const queuedJob = await getRenderQueue().getJob(jobId);
+        if (queuedJob) {
+          const queueState = await queuedJob.getState();
+          if (
+            queueState === 'waiting' ||
+            queueState === 'delayed' ||
+            queueState === 'waiting-children'
+          ) {
+            try {
+              await queuedJob.remove();
+            } catch (error) {
+              const stateAfterRace = await queuedJob.getState();
+              if (stateAfterRace !== 'active') throw error;
+            }
+          }
+        }
         const rows = await db
           .update(renderJobs)
           .set({
@@ -610,7 +690,14 @@ export function createLiveProviders(): DataProviders {
             errorMessage: 'Cancelled by user',
             updatedAt: new Date(),
           })
-          .where(and(withTenant(renderJobs.tenantId, tenantId), eq(renderJobs.id, jobId)))
+          .where(
+            and(
+              withTenant(renderJobs.tenantId, tenantId),
+              eq(renderJobs.id, jobId),
+              eq(renderJobs.stage, existing[0].stage),
+              notInArray(renderJobs.stage, ['COMPLETED', 'FAILED']),
+            ),
+          )
           .returning({
             id: renderJobs.id,
             tenantId: renderJobs.tenantId,
@@ -622,7 +709,23 @@ export function createLiveProviders(): DataProviders {
             posterKey: renderJobs.posterKey,
             errorCode: renderJobs.errorCode,
           });
-        return rows[0] ?? null;
+        if (rows[0]) return rows[0];
+        const raced = await db
+          .select({
+            id: renderJobs.id,
+            tenantId: renderJobs.tenantId,
+            projectId: renderJobs.projectId,
+            idempotencyKey: renderJobs.idempotencyKey,
+            stage: renderJobs.stage,
+            progressPct: renderJobs.progressPct,
+            outputKey: renderJobs.outputKey,
+            posterKey: renderJobs.posterKey,
+            errorCode: renderJobs.errorCode,
+          })
+          .from(renderJobs)
+          .where(and(withTenant(renderJobs.tenantId, tenantId), eq(renderJobs.id, jobId)))
+          .limit(1);
+        return raced[0] ?? null;
       },
     },
     apiKeys: {
@@ -653,6 +756,32 @@ export function createLiveProviders(): DataProviders {
             revokedAt: r.revokedAt?.toISOString() ?? null,
             createdAt: r.createdAt.toISOString(),
           }));
+      },
+      async authenticate(plaintextToken) {
+        if (!plaintextToken.startsWith('ave_')) return null;
+        const db = getDb();
+        const keyHash = hashApiKey(plaintextToken);
+        const rows = await db
+          .select({
+            id: apiKeys.id,
+            tenantId: apiKeys.tenantId,
+            name: apiKeys.name,
+            scopes: apiKeys.scopes,
+            expiresAt: apiKeys.expiresAt,
+            revokedAt: apiKeys.revokedAt,
+          })
+          .from(apiKeys)
+          .where(eq(apiKeys.keyHash, keyHash))
+          .limit(1);
+        const key = rows[0];
+        if (!key || key.revokedAt || (key.expiresAt && key.expiresAt.getTime() <= Date.now())) {
+          return null;
+        }
+        await db
+          .update(apiKeys)
+          .set({ lastUsedAt: new Date() })
+          .where(and(withTenant(apiKeys.tenantId, key.tenantId), eq(apiKeys.id, key.id)));
+        return { id: key.id, tenantId: key.tenantId, name: key.name, scopes: key.scopes };
       },
       async create(tenantId, input) {
         const db = getDb();

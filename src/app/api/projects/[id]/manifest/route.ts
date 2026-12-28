@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireSession } from '@/lib/auth/request';
+import { requireScopedAccess } from '@/lib/auth/request';
 import { safeValidateManifest } from '@/lib/manifest';
 
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireSession();
+  const auth = await requireScopedAccess(request.headers, 'projects:write');
   if (!auth.ok) return auth.response;
 
   const body = (await request.json().catch(() => null)) as { manifest?: unknown } | null;

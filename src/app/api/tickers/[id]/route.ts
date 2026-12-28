@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireSession } from '@/lib/auth/request';
+import { requireScopedAccess } from '@/lib/auth/request';
 import { newsTickerUpdateSchema } from '@/lib/tickers';
 
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireSession();
+  const auth = await requireScopedAccess(request.headers, 'tickers:write');
   if (!auth.ok) return auth.response;
 
   const body = await request.json().catch(() => null);
@@ -30,7 +30,7 @@ export async function DELETE(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
-  const auth = await requireSession();
+  const auth = await requireScopedAccess(_request.headers, 'tickers:write');
   if (!auth.ok) return auth.response;
 
   const { id } = await context.params;

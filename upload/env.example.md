@@ -1,6 +1,7 @@
 # App & Runtime
 NODE_ENV=development
 APP_URL=http://localhost:3000
+# Required for API key creation/authentication; use a high-entropy value in live deployments.
 API_KEY_PEPPER=change-me-to-a-long-random-secret
 
 # Database (PostgreSQL)
@@ -8,6 +9,7 @@ DATABASE_URL=postgresql://postgres:postgres@localhost:5432/attribution_editor
 
 # Queue & Cache (Redis)
 REDIS_URL=redis://localhost:6379
+# Run the separate render consumer with: pnpm worker:render
 
 # Object Storage (S3 / Cloudflare R2 / MinIO)
 S3_ENDPOINT=http://localhost:9000
