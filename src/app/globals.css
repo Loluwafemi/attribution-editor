@@ -1,0 +1,47 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --studio-canvas: #0b0d10;
+  --studio-panel: #13171d;
+  --studio-elevated: #191f27;
+  --studio-border: #232a34;
+  --studio-text: #f3f6fa;
+  --studio-muted: #8b98a9;
+  --accent-cyan: #06b6d4;
+  --semantic-success: #10b981;
+  --semantic-warning: #f59e0b;
+  --semantic-danger: #ef4444;
+}
+
+* {
+  border-color: var(--studio-border);
+}
+
+html,
+body {
+  background-color: var(--studio-canvas);
+  color: var(--studio-text);
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+}
+
+/* Subtle dark scrollbars for studio panels & timelines */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--studio-canvas);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #232a34;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #333e4d;
+}
