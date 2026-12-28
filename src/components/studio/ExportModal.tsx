@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Copy, Download, KeyRound, Play, Trash2, XCircle } from 'lucide-react';
 import { ConfirmDialog, Modal, useToast } from '@/components/ui';
 import { API_KEY_SCOPES, type ApiKeyScope } from '@/lib/auth/api-key-scopes';
@@ -22,6 +22,8 @@ interface ActiveJob {
   stage: RenderStage;
   progressPct: number;
   errorCode: string | null;
+  outputUrl?: string | null;
+  posterUrl?: string | null;
 }
 
 export function ExportModal({
@@ -46,6 +48,7 @@ export function ExportModal({
     'assets:read',
   ]);
   const [createdToken, setCreatedToken] = useState<string | null>(null);
+  const pollFailureNotified = useRef(false);
 
   const loadApiKeys = useCallback(async () => {
     const res = await fetch('/api/api-keys');
@@ -67,11 +70,12 @@ export function ExportModal({
     const timer = setTimeout(async () => {
       try {
         const res = await fetch(`/api/renders/${encodeURIComponent(activeJob.jobId)}`);
-        if (!res.ok) return;
+        if (!res.ok) throw new Error(`Render status request failed (${res.status})`);
         const data = (await res.json()) as ActiveJob;
+        pollFailureNotified.current = false;
         if (data.stage !== activeJob.stage) {
           if (data.stage === 'COMPLETED') {
-            toast.success('Render completed', `Job ${data.jobId} finished (output + poster ready).`);
+            toast.success('Render completed', `Job ${data.jobId} finished.`);
           } else if (data.stage === 'FAILED') {
             toast.error('Render failed', data.errorCode ?? 'Worker reported a failure.');
           } else {
@@ -80,7 +84,10 @@ export function ExportModal({
         }
         setActiveJob(data);
       } catch {
-        // Silent retry on next interval
+        if (!pollFailureNotified.current) {
+          pollFailureNotified.current = true;
+          toast.warning('Render status unavailable', 'The editor will keep checking for progress.');
+        }
       }
     }, 900);
     return () => clearTimeout(timer);
@@ -303,6 +310,18 @@ export function ExportModal({
                     Job ID: {activeJob.jobId}
                     {activeJob.errorCode ? ` · Error: ${activeJob.errorCode}` : ''}
                   </p>
+                  {activeJob.stage === 'COMPLETED' && activeJob.outputUrl && (
+                    <div className="flex gap-3 text-xs">
+                      <a className="text-accent-cyan underline" href={activeJob.outputUrl}>
+                        Download video
+                      </a>
+                      {activeJob.posterUrl && (
+                        <a className="text-accent-cyan underline" href={activeJob.posterUrl}>
+                          Download poster
+                        </a>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

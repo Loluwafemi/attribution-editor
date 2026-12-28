@@ -1,11 +1,11 @@
-import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { requireSession } from '@/lib/auth/request';
+import { requireRenderAccess } from '@/lib/auth/request';
 import { safeValidateManifest } from '@/lib/manifest';
 import { getExportPresetById, isPresetEnabled } from '@/lib/render/presets';
+import { RenderQueueUnavailableError } from '@/lib/render/queue';
 
 export async function POST(request: NextRequest) {
-  const auth = await requireSession();
+  const auth = await requireRenderAccess(request.headers);
   if (!auth.ok) return auth.response;
 
   const body = (await request.json().catch(() => null)) as {
@@ -31,30 +31,64 @@ export async function POST(request: NextRequest) {
 
   const presetId = body.preset ?? 'standard_1080p';
   const preset = getExportPresetById(presetId);
-  if (preset && !isPresetEnabled(preset)) {
+  if (!preset) {
+    return NextResponse.json({ error: 'Unknown export preset' }, { status: 400 });
+  }
+  if (!isPresetEnabled(preset)) {
     return NextResponse.json(
       { error: `Preset "${preset.label}" is gated behind ${preset.featureFlag}` },
       { status: 403 },
     );
   }
 
-  const idempotencyKey =
-    request.headers.get('Idempotency-Key')?.trim() ||
-    `auto_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  const project = await auth.providers.projects.getById(auth.session.tenantId, body.projectId);
+  if (!project) {
+    return NextResponse.json({ error: 'Project not found' }, { status: 404 });
+  }
 
-  const { job, deduplicated } = await auth.providers.renders.enqueue(auth.session.tenantId, {
-    projectId: body.projectId,
-    idempotencyKey,
-    manifest: { ...parsed.data, tenantId: auth.session.tenantId },
-    preset: presetId,
-  });
+  const idempotencyKey = request.headers.get('Idempotency-Key')?.trim();
+  if (!idempotencyKey || idempotencyKey.length > 200) {
+    return NextResponse.json(
+      { error: 'A valid Idempotency-Key header is required' },
+      { status: 400 },
+    );
+  }
+
+  let result;
+  try {
+    result = await auth.providers.renders.enqueue(auth.session.tenantId, {
+      projectId: body.projectId,
+      idempotencyKey,
+      manifest: {
+        ...parsed.data,
+        tenantId: auth.session.tenantId,
+        projectId: body.projectId,
+        output: {
+          ...parsed.data.output,
+          resolution: preset.resolution,
+          aspectRatio: preset.aspectRatio,
+          fps: preset.fps,
+          format: preset.format,
+        },
+      },
+      preset: presetId,
+    });
+  } catch (error) {
+    if (error instanceof RenderQueueUnavailableError) {
+      return NextResponse.json(
+        { error: error.message, code: 'RENDER_QUEUE_UNAVAILABLE' },
+        { status: 503 },
+      );
+    }
+    throw error;
+  }
 
   return NextResponse.json(
     {
-      jobId: job.id,
-      stage: job.stage,
-      progressPct: job.progressPct,
-      deduplicated,
+      jobId: result.job.id,
+      stage: result.job.stage,
+      progressPct: result.job.progressPct,
+      deduplicated: result.deduplicated,
     },
     { status: 202 },
   );

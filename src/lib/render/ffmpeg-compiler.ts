@@ -9,6 +9,8 @@ export interface CompileRenderPlanInput {
   tickerPresets: NewsTickerRecord[];
   outputPath: string;
   posterPath: string;
+  videoBitrateMbps?: number;
+  audioBitrateKbps?: number;
 }
 
 export interface CompiledRenderPlan {
@@ -41,6 +43,10 @@ function escapeDrawtext(text: string): string {
     .replace(/\\/g, '\\\\')
     .replace(/:/g, '\\:')
     .replace(/'/g, "\\'")
+    .replace(/,/g, '\\,')
+    .replace(/;/g, '\\;')
+    .replace(/\[/g, '\\[')
+    .replace(/\]/g, '\\]')
     .replace(/%/g, '\\%')
     .replace(/\r?\n/g, ' ');
 }
@@ -106,7 +112,8 @@ export function compileFfmpegRenderPlan(input: CompileRenderPlanInput): Compiled
   // 1. Normalize each timeline slot (trim, scale fit/fill, fps, audio volume/mute/fade)
   segments.forEach((seg, idx) => {
     const slotCfg = manifest.slots[seg.slotKey];
-    const src = assetPaths[seg.assetId] ?? `/tmp/missing-${seg.assetId}.mp4`;
+    const src = assetPaths[seg.assetId];
+    if (!src) throw new Error(`Missing local render input for asset ${seg.assetId}`);
     inputs.push(src);
 
     const vParts = [
@@ -127,6 +134,7 @@ export function compileFfmpegRenderPlan(input: CompileRenderPlanInput): Compiled
       `atrim=start=${seg.trimStartSec}:end=${seg.trimEndSec}`,
       'asetpts=PTS-STARTPTS',
       `aresample=${sampleRate}`,
+      `aformat=sample_rates=${sampleRate}:channel_layouts=stereo`,
       `volume=${gain.toFixed(3)}`,
     ];
     if (slotCfg?.fadeInSec && slotCfg.fadeInSec > 0) {
@@ -145,30 +153,30 @@ export function compileFfmpegRenderPlan(input: CompileRenderPlanInput): Compiled
   let runningDuration = segments[0].durationSec;
 
   if (segments.length > 1) {
-    const usesCrossDissolve = segments.some((s) => s.transitionOutType === 'cross_dissolve');
-    if (usesCrossDissolve) {
-      for (let i = 1; i < segments.length; i += 1) {
-        const prevSeg = segments[i - 1];
-        const nextV = `vx${i}`;
-        const nextA = `ax${i}`;
-        const trDur =
-          prevSeg.transitionOutType === 'cross_dissolve' && prevSeg.transitionOutSec > 0
-            ? Math.min(prevSeg.transitionOutSec, prevSeg.durationSec / 2, segments[i].durationSec / 2)
-            : 0.01;
+    for (let i = 1; i < segments.length; i += 1) {
+      const prevSeg = segments[i - 1];
+      const nextV = `vx${i}`;
+      const nextA = `ax${i}`;
+      if (prevSeg.transitionOutType === 'cross_dissolve' && prevSeg.transitionOutSec > 0) {
+        const trDur = Math.min(
+          prevSeg.transitionOutSec,
+          prevSeg.durationSec / 2,
+          segments[i].durationSec / 2,
+        );
         const offset = Math.max(0, runningDuration - trDur);
         filters.push(
           `[${videoLabel}][v${i}]xfade=transition=fade:duration=${trDur.toFixed(2)}:offset=${offset.toFixed(2)}[${nextV}]`,
         );
         filters.push(`[${audioLabel}][a${i}]acrossfade=d=${trDur.toFixed(2)}[${nextA}]`);
-        videoLabel = nextV;
-        audioLabel = nextA;
         runningDuration = Math.max(0.25, runningDuration + segments[i].durationSec - trDur);
+      } else {
+        filters.push(
+          `[${videoLabel}][${audioLabel}][v${i}][a${i}]concat=n=2:v=1:a=1[${nextV}][${nextA}]`,
+        );
+        runningDuration += segments[i].durationSec;
       }
-    } else {
-      const concatInputs = segments.map((_, i) => `[v${i}][a${i}]`).join('');
-      filters.push(`${concatInputs}concat=n=${segments.length}:v=1:a=1[vconcat][aconcat]`);
-      videoLabel = 'vconcat';
-      audioLabel = 'aconcat';
+      videoLabel = nextV;
+      audioLabel = nextA;
     }
   }
 
@@ -176,7 +184,9 @@ export function compileFfmpegRenderPlan(input: CompileRenderPlanInput): Compiled
   if (manifest.pipFlyer) {
     const pip = manifest.pipFlyer;
     const pipIdx = inputs.length;
-    inputs.push(assetPaths[pip.assetId] ?? `/tmp/missing-${pip.assetId}.png`);
+    const pipPath = assetPaths[pip.assetId];
+    if (!pipPath) throw new Error(`Missing local render input for asset ${pip.assetId}`);
+    inputs.push(pipPath);
 
     const px = Math.round(pip.window.x * width);
     const py = Math.round(pip.window.y * height);
@@ -203,7 +213,9 @@ export function compileFfmpegRenderPlan(input: CompileRenderPlanInput): Compiled
   if (manifest.watermark) {
     const wm = manifest.watermark;
     const wmIdx = inputs.length;
-    inputs.push(assetPaths[wm.assetId] ?? `/tmp/missing-${wm.assetId}.png`);
+    const watermarkPath = assetPaths[wm.assetId];
+    if (!watermarkPath) throw new Error(`Missing local render input for asset ${wm.assetId}`);
+    inputs.push(watermarkPath);
 
     const wmWidth = Math.max(24, Math.round(width * wm.scale));
     const overlayPos = buildWatermarkOverlayPosition(wm.position, wm.marginPx);
@@ -215,26 +227,63 @@ export function compileFfmpegRenderPlan(input: CompileRenderPlanInput): Compiled
   }
 
   // 5. Timed scrolling news tickers[]
-  manifest.tickers.forEach((scheduled, idx) => {
-    const preset = tickerPresets.find((t) => t.id === scheduled.tickerId);
-    if (!preset || preset.itemsJson.length === 0) return;
+  const mainSegment = segments.find((segment) => segment.slotKey === 'main');
+  [...manifest.tickers]
+    .sort((left, right) => left.zIndex - right.zIndex)
+    .forEach((scheduled, idx) => {
+      const preset = tickerPresets.find((t) => t.id === scheduled.tickerId);
+      if (!preset) throw new Error(`Missing tenant ticker preset ${scheduled.tickerId}`);
+      if (preset.itemsJson.length === 0) return;
 
-    const endSec = scheduled.endSec ?? totalDurationSec;
-    const enableExpr = `between(t,${scheduled.startSec.toFixed(2)},${endSec.toFixed(2)})`;
-    const barY = scheduled.position === 'top' ? '0' : `ih-${preset.heightPx}`;
-    const textY = scheduled.position === 'top' ? `${Math.round(preset.heightPx / 2 - 9)}` : `h-${Math.round(preset.heightPx / 2 + 9)}`;
-    const text = escapeDrawtext(preset.itemsJson.join(preset.separator));
-    const nextLabel = `vtck${idx}`;
+      const endSec = scheduled.endSec ?? totalDurationSec;
+      const windows =
+        scheduled.scope === 'main_only' && mainSegment
+          ? [
+              {
+                start: Math.max(scheduled.startSec, mainSegment.startSec),
+                end: Math.min(endSec, mainSegment.endSec),
+              },
+            ].filter((window) => window.end > window.start)
+          : scheduled.scope === 'main_only'
+            ? []
+            : [{ start: scheduled.startSec, end: endSec }];
+      if (windows.length === 0) return;
+      if (
+        !/^#[\da-f]{6}$/i.test(preset.bgColor) ||
+        !/^#[\da-f]{6}$/i.test(preset.textColor) ||
+        !Number.isInteger(preset.heightPx) ||
+        preset.heightPx < 10 ||
+        preset.heightPx > 500 ||
+        !Number.isInteger(preset.speedPxPerSec) ||
+        preset.speedPxPerSec < 1 ||
+        preset.speedPxPerSec > 2_000
+      ) {
+        throw new Error(`Ticker preset ${preset.id} has invalid rendering settings`);
+      }
+      const enableExpr = windows
+        .map((window) => `between(t,${window.start.toFixed(2)},${window.end.toFixed(2)})`)
+        .join('+');
+      const scrollStart = windows[0].start;
+      const barY = scheduled.position === 'top' ? '0' : `ih-${preset.heightPx}`;
+      const textY =
+        scheduled.position === 'top'
+          ? `${Math.round(preset.heightPx / 2 - 9)}`
+          : `h-${Math.round(preset.heightPx / 2 + 9)}`;
+      const text = escapeDrawtext(preset.itemsJson.join(preset.separator));
+      const nextLabel = `vtck${idx}`;
 
-    filters.push(
-      `[${videoLabel}]drawbox=x=0:y=${barY}:w=iw:h=${preset.heightPx}:color=${preset.bgColor}@${scheduled.opacity.toFixed(2)}:t=fill:enable='${enableExpr}',drawtext=text='${text}':fontcolor=${preset.textColor}:fontsize=20:y=${textY}:x=w-mod((t-${scheduled.startSec.toFixed(2)})*${preset.speedPxPerSec}\\,w+tw):enable='${enableExpr}'[${nextLabel}]`,
-    );
-    videoLabel = nextLabel;
-  });
+      filters.push(
+        `[${videoLabel}]drawbox=x=0:y=${barY}:w=iw:h=${preset.heightPx}:color=${preset.bgColor}@${scheduled.opacity.toFixed(2)}:t=fill:enable='${enableExpr}',drawtext=text='${text}':fontcolor=${preset.textColor}@${scheduled.opacity.toFixed(2)}:fontsize=20:y=${textY}:x=w-mod((t-${scrollStart.toFixed(2)})*${preset.speedPxPerSec}\\,w+tw):enable='${enableExpr}'[${nextLabel}]`,
+      );
+      videoLabel = nextLabel;
+    });
 
   // 6. Optional loudness normalization (-14 LUFS default)
   if (manifest.audioPolicy.normalizeLoudness) {
     const targetLufs = manifest.audioPolicy.targetLufs ?? -14;
+    if (!Number.isFinite(targetLufs) || targetLufs < -36 || targetLufs > 0) {
+      throw new Error('audioPolicy.targetLufs must be between -36 and 0');
+    }
     filters.push(`[${audioLabel}]loudnorm=I=${targetLufs}:TP=-1.5:LRA=11[aout]`);
     audioLabel = 'aout';
   }
@@ -258,6 +307,13 @@ export function compileFfmpegRenderPlan(input: CompileRenderPlanInput): Compiled
     '-c:a',
     manifest.output.format === 'webm' ? 'libopus' : 'aac',
   );
+  if (input.videoBitrateMbps !== undefined) {
+    ffmpegArgs.push('-b:v', `${input.videoBitrateMbps}M`);
+  }
+  if (input.audioBitrateKbps !== undefined) {
+    ffmpegArgs.push('-b:a', `${input.audioBitrateKbps}k`);
+  }
+  if (manifest.output.format === 'mp4') ffmpegArgs.push('-movflags', '+faststart');
 
   if (manifest.attribution?.embedMetadata) {
     if (manifest.attribution.creatorName) {

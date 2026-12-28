@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireSession } from '@/lib/auth/request';
+import { requireScopedAccess } from '@/lib/auth/request';
 import { newsTickerCreateSchema } from '@/lib/tickers';
 
-export async function GET() {
-  const auth = await requireSession();
+export async function GET(request: NextRequest) {
+  const auth = await requireScopedAccess(request.headers, 'tickers:write');
   if (!auth.ok) return auth.response;
 
   const tickers = await auth.providers.tickers.listByTenant(auth.session.tenantId);
@@ -11,7 +11,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireSession();
+  const auth = await requireScopedAccess(request.headers, 'tickers:write');
   if (!auth.ok) return auth.response;
 
   const body = await request.json().catch(() => null);

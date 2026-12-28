@@ -1,5 +1,14 @@
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
+import { pipeline } from 'node:stream/promises';
 import { isKeyOwnedByTenant } from '@/db/tenant-scope';
 
 export interface PresignPutParams {
@@ -54,6 +63,66 @@ export async function createPresignedPutUrl(params: PresignPutParams): Promise<s
   });
 
   return getSignedUrl(client, command, { expiresIn });
+}
+
+export async function createPresignedGetUrl(
+  tenantId: string,
+  storageKey: string,
+): Promise<string> {
+  if (!isKeyOwnedByTenant(storageKey, tenantId)) {
+    throw new Error('Storage key does not belong to tenant');
+  }
+  const bucket = process.env.S3_BUCKET;
+  if (!bucket) throw new Error('S3_BUCKET is not configured');
+  const expiresIn = Number(process.env.S3_PRESIGN_EXPIRES_SEC ?? 900);
+  return getSignedUrl(
+    getS3Client(),
+    new GetObjectCommand({ Bucket: bucket, Key: storageKey }),
+    { expiresIn },
+  );
+}
+
+export async function downloadTenantObject(
+  tenantId: string,
+  storageKey: string,
+  destination: string,
+): Promise<void> {
+  if (!isKeyOwnedByTenant(storageKey, tenantId)) {
+    throw new Error('Storage key does not belong to tenant');
+  }
+  const bucket = process.env.S3_BUCKET;
+  if (!bucket) throw new Error('S3_BUCKET is not configured');
+  const response = await getS3Client().send(
+    new GetObjectCommand({ Bucket: bucket, Key: storageKey }),
+  );
+  if (!response.Body) throw new Error(`Storage object is empty: ${storageKey}`);
+  await pipeline(
+    Readable.fromWeb(response.Body.transformToWebStream() as NodeReadableStream<Uint8Array>),
+    createWriteStream(destination),
+  );
+}
+
+export async function uploadTenantObject(
+  tenantId: string,
+  storageKey: string,
+  source: string,
+  contentType: string,
+): Promise<void> {
+  if (!isKeyOwnedByTenant(storageKey, tenantId)) {
+    throw new Error('Storage key does not belong to tenant');
+  }
+  const bucket = process.env.S3_BUCKET;
+  if (!bucket) throw new Error('S3_BUCKET is not configured');
+  const fileInfo = await stat(source);
+  await getS3Client().send(
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: storageKey,
+      Body: createReadStream(source),
+      ContentLength: fileInfo.size,
+      ContentType: contentType,
+    }),
+  );
 }
 
 /**

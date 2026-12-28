@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { NextRequest } from 'next/server';
+import { POST as createRender } from '@/app/api/renders/route';
 import {
   generateApiKeyToken,
   hashApiKey,
   hasRequiredScope,
   verifyApiKeyHash,
 } from '@/lib/auth/api-keys';
+import { requireRenderAccess } from '@/lib/auth/request';
 import type { CompositionManifestV1 } from '@/lib/manifest';
 import { getDataProviders } from '@/lib/providers';
 import { GUEST_TENANT_ID, resetMockStore } from '@/lib/providers/mock';
@@ -85,7 +88,7 @@ const manifestFixture: CompositionManifestV1 = {
     {
       id: 'sched-1',
       tickerId: 'ticker-1',
-      scope: 'full_video',
+      scope: 'main_only',
       startSec: 3,
       endSec: 25,
       position: 'bottom',
@@ -160,6 +163,8 @@ describe('Phase 5 render state machine, FFmpeg compiler, presets & API keys', ()
       ],
       outputPath: '/tmp/out.mp4',
       posterPath: '/tmp/poster.jpg',
+      videoBitrateMbps: 8,
+      audioBitrateKbps: 192,
     });
 
     expect(plan.width).toBe(1080);
@@ -167,13 +172,20 @@ describe('Phase 5 render state machine, FFmpeg compiler, presets & API keys', ()
     expect(plan.filterComplex).toContain('trim=start=2:end=32');
     expect(plan.filterComplex).toContain('crop=1080:1920'); // fill mode
     expect(plan.filterComplex).toContain('xfade=transition=fade');
+    expect(plan.filterComplex).toContain('concat=n=2'); // cut remains a cut beside a dissolve
     expect(plan.filterComplex).toContain('fade=t=out'); // fade_to_black
     expect(plan.filterComplex).toContain('volume=0.000'); // muted outro
     expect(plan.filterComplex).toContain("enable='between(t,8.00,14.00)'"); // PiP + ducking
     expect(plan.filterComplex).toContain('colorchannelmixer=aa=0.80'); // watermark
     expect(plan.filterComplex).toContain("drawtext=text='Headline 1 • Headline 2\\: Live'");
+    expect(plan.filterComplex).toContain("enable='between(t,4.00,25.00)'");
     expect(plan.filterComplex).toContain('loudnorm=I=-14');
     expect(plan.ffmpegArgs).toContain('artist=Studio Slate');
+    expect(plan.ffmpegArgs).toContain('-b:v');
+    expect(plan.ffmpegArgs).toContain('8M');
+    expect(plan.ffmpegArgs).toContain('-b:a');
+    expect(plan.ffmpegArgs).toContain('192k');
+    expect(plan.ffmpegArgs).toContain('+faststart');
     expect(plan.posterArgs).toEqual([
       '-y',
       '-ss',
@@ -238,8 +250,61 @@ describe('Phase 5 render state machine, FFmpeg compiler, presets & API keys', ()
       scopes: ['render:write'],
     });
     expect(createdKey.plaintextToken.startsWith('ave_')).toBe(true);
-    expect(await providers.apiKeys.listByTenant(GUEST_TENANT_ID)).toHaveLength(1);
+    const authorized = await requireRenderAccess(
+      new Headers({ Authorization: `Bearer ${createdKey.plaintextToken}` }),
+    );
+    expect(authorized.ok).toBe(true);
+    if (authorized.ok) {
+      expect(authorized.viaApiKey).toBe(true);
+      expect(authorized.session.tenantId).toBe(GUEST_TENANT_ID);
+    }
+
+    const readOnlyKey = await providers.apiKeys.create(GUEST_TENANT_ID, {
+      name: 'Read-only Agent',
+      scopes: ['assets:read'],
+    });
+    const scopeDenied = await requireRenderAccess(
+      new Headers({ Authorization: `Bearer ${readOnlyKey.plaintextToken}` }),
+    );
+    expect(scopeDenied.ok).toBe(false);
+    if (!scopeDenied.ok) expect(scopeDenied.response.status).toBe(403);
+
+    const invalid = await requireRenderAccess(
+      new Headers({ Authorization: 'Bearer ave_invalid-token' }),
+    );
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) expect(invalid.response.status).toBe(401);
+
+    expect(await providers.apiKeys.listByTenant(GUEST_TENANT_ID)).toHaveLength(2);
     expect(await providers.apiKeys.revoke(GUEST_TENANT_ID, createdKey.key.id)).toBe(true);
-    expect(await providers.apiKeys.listByTenant(GUEST_TENANT_ID)).toHaveLength(0);
+    expect(await providers.apiKeys.authenticate(createdKey.plaintextToken)).toBeNull();
+    expect(await providers.apiKeys.listByTenant(GUEST_TENANT_ID)).toHaveLength(1);
+  });
+
+  it('requires an idempotency key and deduplicates render API requests', async () => {
+    const request = (headers: Record<string, string>) =>
+      new NextRequest('http://localhost/api/renders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+          projectId: 'project-demo-1',
+          manifest: manifestFixture,
+          preset: 'standard_1080p',
+        }),
+      });
+
+    const missingKey = await createRender(request({}));
+    expect(missingKey.status).toBe(400);
+
+    const first = await createRender(request({ 'Idempotency-Key': 'test-render-once' }));
+    const firstBody = await first.json();
+    expect(first.status).toBe(202);
+    expect(firstBody.deduplicated).toBe(false);
+
+    const retry = await createRender(request({ 'Idempotency-Key': 'test-render-once' }));
+    const retryBody = await retry.json();
+    expect(retry.status).toBe(202);
+    expect(retryBody.deduplicated).toBe(true);
+    expect(retryBody.jobId).toBe(firstBody.jobId);
   });
 });

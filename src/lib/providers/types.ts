@@ -110,6 +110,13 @@ export interface RenderJobRecord {
   errorCode: string | null;
 }
 
+export interface ApiKeyAuthRecord {
+  id: string;
+  tenantId: string;
+  name: string;
+  scopes: string[];
+}
+
 export interface DataProviders {
   mode: DataMode;
   auth: {
@@ -170,6 +177,7 @@ export interface DataProviders {
   };
   apiKeys: {
     listByTenant(tenantId: string): Promise<ApiKeyRecord[]>;
+    authenticate(plaintextToken: string): Promise<ApiKeyAuthRecord | null>;
     create(
       tenantId: string,
       input: { name: string; scopes: string[]; expiresInDays?: number },

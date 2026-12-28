@@ -7,7 +7,11 @@ import {
   buildWaveformStorageKey,
 } from '@/db/tenant-scope';
 import type { DriveSyncResult } from '@/lib/drive/client';
-import { generateApiKeyToken, hashApiKey } from '@/lib/auth/api-keys';
+import {
+  generateApiKeyToken,
+  hashApiKey,
+  verifyApiKeyHash,
+} from '@/lib/auth/api-keys';
 import { getNextHappyPathStage, STAGE_PROGRESS_PCT } from '@/lib/render/state-machine';
 import { generateSyntheticWaveformPeaks, isVideoContentType } from '@/lib/uploads';
 import type {
@@ -300,6 +304,7 @@ interface MockStore {
   tickers: NewsTickerRecord[];
   renders: RenderJobRecord[];
   apiKeys: ApiKeyRecord[];
+  apiKeyHashes: Map<string, string>;
   driveByKey: Map<string, DriveSyncResult>;
 }
 
@@ -313,6 +318,7 @@ function getMockStore(): MockStore {
       tickers: createSeedTickers(),
       renders: MOCK_RENDERS.map((r) => ({ ...r })),
       apiKeys: [],
+      apiKeyHashes: new Map(),
       driveByKey: new Map([[`${GUEST_TENANT_ID}:${GUEST_SESSION_USER.userId}`, createSeedDriveState()]]),
     };
   }
@@ -326,6 +332,7 @@ export function resetMockStore() {
     tickers: createSeedTickers(),
     renders: MOCK_RENDERS.map((r) => ({ ...r })),
     apiKeys: [],
+    apiKeyHashes: new Map(),
     driveByKey: new Map([[`${GUEST_TENANT_ID}:${GUEST_SESSION_USER.userId}`, createSeedDriveState()]]),
   };
 }
@@ -600,9 +607,24 @@ export function createMockProviders(): DataProviders {
       async listByTenant(tenantId) {
         return store.apiKeys.filter((k) => k.tenantId === tenantId && !k.revokedAt);
       },
+      async authenticate(plaintextToken) {
+        if (!plaintextToken.startsWith('ave_')) return null;
+        const key = store.apiKeys.find(
+          (candidate) =>
+            !candidate.revokedAt &&
+            (!candidate.expiresAt || new Date(candidate.expiresAt).getTime() > Date.now()) &&
+            verifyApiKeyHash(
+              plaintextToken,
+              store.apiKeyHashes.get(candidate.id) ?? '',
+            ),
+        );
+        return key
+          ? { id: key.id, tenantId: key.tenantId, name: key.name, scopes: key.scopes }
+          : null;
+      },
       async create(tenantId, input) {
         const { plaintext, prefix } = generateApiKeyToken();
-        hashApiKey(plaintext);
+        const keyHash = hashApiKey(plaintext);
         const now = new Date();
         const key: ApiKeyRecord = {
           id: `key_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
@@ -617,12 +639,14 @@ export function createMockProviders(): DataProviders {
           createdAt: now.toISOString(),
         };
         store.apiKeys.push(key);
+        store.apiKeyHashes.set(key.id, keyHash);
         return { key, plaintextToken: plaintext };
       },
       async revoke(tenantId, keyId) {
         const key = store.apiKeys.find((k) => k.tenantId === tenantId && k.id === keyId);
         if (!key) return false;
         key.revokedAt = new Date().toISOString();
+        store.apiKeyHashes.delete(keyId);
         return true;
       },
     },

@@ -12,6 +12,15 @@ export const createApiKeySchema = z.object({
 
 export type CreateApiKeyInput = z.infer<typeof createApiKeySchema>;
 
+function getPepper(): string {
+  const pepper = process.env.API_KEY_PEPPER;
+  if (pepper) return pepper;
+  if (process.env.NODE_ENV === 'production' || process.env.DATA_MODE === 'live') {
+    throw new Error('API_KEY_PEPPER must be configured in production and live mode');
+  }
+  return 'dev-pepper-change-me';
+}
+
 export function generateApiKeyToken(): { plaintext: string; prefix: string } {
   const secret = crypto.randomBytes(24).toString('base64url');
   const plaintext = `ave_${secret}`;
@@ -21,7 +30,7 @@ export function generateApiKeyToken(): { plaintext: string; prefix: string } {
 
 export function hashApiKey(
   plaintext: string,
-  pepper = process.env.API_KEY_PEPPER ?? 'dev-pepper-change-me',
+  pepper = getPepper(),
 ): string {
   return crypto.createHmac('sha256', pepper).update(plaintext).digest('hex');
 }
@@ -29,7 +38,7 @@ export function hashApiKey(
 export function verifyApiKeyHash(
   plaintext: string,
   expectedHash: string,
-  pepper = process.env.API_KEY_PEPPER ?? 'dev-pepper-change-me',
+  pepper = getPepper(),
 ): boolean {
   const actual = Buffer.from(hashApiKey(plaintext, pepper), 'hex');
   const expected = Buffer.from(expectedHash, 'hex');
