@@ -11,7 +11,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireSession();
+  const auth = await requireSession('api-keys:write');
   if (!auth.ok) return auth.response;
 
   const body = await request.json().catch(() => null);

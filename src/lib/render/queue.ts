@@ -39,6 +39,20 @@ export function getRedisConnectionOptions() {
   };
 }
 
+/**
+ * Phase 6 recovery policy: a render that fails transiently (FFmpeg crash,
+ * transient S3/network error, etc.) gets up to 2 automatic retries with
+ * exponential backoff before it is marked permanently FAILED. See
+ * render-worker.ts for how the DB stage reflects a pending retry (QUEUED)
+ * vs. a final failure (FAILED).
+ */
+export const RENDER_JOB_DEFAULT_OPTIONS = {
+  attempts: 3,
+  backoff: { type: 'exponential' as const, delay: 5_000 },
+  removeOnComplete: { age: 86_400, count: 1_000 },
+  removeOnFail: { age: 604_800, count: 5_000 },
+};
+
 const globalForQueue = globalThis as typeof globalThis & {
   __aveRenderQueue?: Queue<RenderQueuePayload>;
 };
@@ -47,11 +61,7 @@ export function getRenderQueue(): Queue<RenderQueuePayload> {
   if (!globalForQueue.__aveRenderQueue) {
     globalForQueue.__aveRenderQueue = new Queue<RenderQueuePayload>(RENDER_QUEUE_NAME, {
       connection: getRedisConnectionOptions(),
-      defaultJobOptions: {
-        attempts: 1,
-        removeOnComplete: { age: 86_400, count: 1_000 },
-        removeOnFail: { age: 604_800, count: 5_000 },
-      },
+      defaultJobOptions: RENDER_JOB_DEFAULT_OPTIONS,
     });
   }
   return globalForQueue.__aveRenderQueue;

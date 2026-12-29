@@ -1,3 +1,5 @@
+import { isFeatureEnabled } from '@/lib/feature-flags';
+
 export interface ExportPreset {
   id: string;
   label: string;
@@ -76,7 +78,7 @@ export function getExportPresetById(id: string): ExportPreset | undefined {
 
 export function isPresetEnabled(preset: ExportPreset): boolean {
   if (!preset.featureFlag) return true;
-  return process.env[preset.featureFlag] === 'true';
+  return isFeatureEnabled(preset.featureFlag);
 }
 
 export function estimateOutputSizeMb(preset: ExportPreset, durationSec: number): number {

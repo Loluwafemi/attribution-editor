@@ -51,3 +51,45 @@ export function isKeyOwnedByTenant(storageKey: string, tenantId: string): boolea
   const prefix = `tenants/${assertTenantId(tenantId)}/`;
   return storageKey.startsWith(prefix) && !storageKey.includes('..');
 }
+
+export class TenantIsolationError extends Error {
+  constructor(expectedTenantId: string, foundTenantId: string, label: string) {
+    super(
+      `Tenant isolation violation in ${label}: expected tenant "${expectedTenantId}" but found ` +
+        `a record scoped to "${foundTenantId}". Refusing to return cross-tenant data.`,
+    );
+    this.name = 'TenantIsolationError';
+  }
+}
+
+/**
+ * Defense-in-depth runtime check: re-verifies that a single record returned
+ * from a WHERE-scoped query actually belongs to the requested tenant. Catches
+ * a regression (e.g. a future query missing its `withTenant` predicate)
+ * before cross-tenant data can leak to a caller.
+ */
+export function assertOwnedByTenant<T extends { tenantId: string }>(
+  record: T | null | undefined,
+  tenantId: string,
+  label: string,
+): T | null {
+  if (!record) return null;
+  if (record.tenantId !== tenantId) {
+    throw new TenantIsolationError(tenantId, record.tenantId, label);
+  }
+  return record;
+}
+
+/** Same as {@link assertOwnedByTenant}, applied to every row of a list result. */
+export function assertAllOwnedByTenant<T extends { tenantId: string }>(
+  records: readonly T[],
+  tenantId: string,
+  label: string,
+): T[] {
+  for (const record of records) {
+    if (record.tenantId !== tenantId) {
+      throw new TenantIsolationError(tenantId, record.tenantId, label);
+    }
+  }
+  return [...records];
+}

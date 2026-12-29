@@ -11,11 +11,15 @@ export const RENDER_STAGES = [
 export type RenderStage = (typeof RENDER_STAGES)[number];
 
 export const ALLOWED_TRANSITIONS: Record<RenderStage, readonly RenderStage[]> = {
+  // QUEUED is also a valid *target* from every non-terminal stage: the retry/
+  // recovery policy requeues a job that failed transiently but still has
+  // BullMQ attempts remaining (see render-worker.ts), rather than marking it
+  // permanently FAILED while a retry with backoff is still pending.
   QUEUED: ['PROBING', 'FAILED'],
-  PROBING: ['NORMALIZING', 'FAILED'],
-  NORMALIZING: ['COMPOSITING', 'FAILED'],
-  COMPOSITING: ['UPLOADING', 'FAILED'],
-  UPLOADING: ['COMPLETED', 'FAILED'],
+  PROBING: ['NORMALIZING', 'FAILED', 'QUEUED'],
+  NORMALIZING: ['COMPOSITING', 'FAILED', 'QUEUED'],
+  COMPOSITING: ['UPLOADING', 'FAILED', 'QUEUED'],
+  UPLOADING: ['COMPLETED', 'FAILED', 'QUEUED'],
   COMPLETED: [],
   FAILED: [],
 };

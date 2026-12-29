@@ -3,7 +3,7 @@ import { requireSession } from '@/lib/auth/request';
 import { validateUploadRequest } from '@/lib/uploads';
 
 export async function POST(request: NextRequest) {
-  const auth = await requireSession();
+  const auth = await requireSession('uploads:presign');
   if (!auth.ok) return auth.response;
 
   const body = await request.json().catch(() => null);
