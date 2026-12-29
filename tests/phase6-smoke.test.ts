@@ -122,6 +122,27 @@ describe('Phase 6 smoke test: feature gate enforcement on render enqueue', () =>
     expect(body.code).toBe('FEATURE_GATED');
     expect(body.flag).toBe('FEATURE_ANIMATED_WATERMARK');
   });
+
+  it('rejects saving a manifest with a gated feature while the flag is off', async () => {
+    delete process.env.FEATURE_ANIMATED_WATERMARK;
+    const manifest = await readManifest();
+    const gatedManifest = {
+      ...manifest,
+      watermark: { ...manifest.watermark!, animated: true },
+    };
+
+    const res = await patchManifest(
+      jsonRequest('http://localhost/api/projects/project-demo-1/manifest', 'PATCH', gatedManifest),
+      { params: Promise.resolve({ id: 'project-demo-1' }) },
+    );
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { code: string; flag: string };
+    expect(body.code).toBe('FEATURE_GATED');
+    expect(body.flag).toBe('FEATURE_ANIMATED_WATERMARK');
+
+    const unchangedManifest = await readManifest();
+    expect(unchangedManifest.watermark?.animated).toBe(false);
+  });
 });
 
 describe('Phase 6 smoke test: per-tenant active render job cap', () => {
@@ -145,6 +166,10 @@ describe('Phase 6 smoke test: per-tenant active render job cap', () => {
       // count); this is the first *active* job for the tenant.
       const first = await createRender(makeRequest('idem-cap-1'));
       expect(first.status).toBe(202);
+
+      const retry = await createRender(makeRequest('idem-cap-1'));
+      expect(retry.status).toBe(202);
+      expect(((await retry.json()) as { deduplicated: boolean }).deduplicated).toBe(true);
 
       const second = await createRender(makeRequest('idem-cap-2'));
       expect(second.status).toBe(429);
