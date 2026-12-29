@@ -1,0 +1,74 @@
+<svg width="1200" height="720" viewBox="0 0 1200 720" xmlns="http://www.w3.org/2000/svg" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="1200" height="720" fill="#0B0D10"/>
+
+  <!-- Top bar -->
+  <rect x="0" y="0" width="1200" height="56" fill="#13171D" stroke="#232A34"/>
+  <text x="20" y="34" font-size="16" fill="#F3F6FA" font-weight="600">Attribution Video Editor</text>
+  <text x="300" y="34" font-size="12" fill="#10B981">● Saved</text>
+  <rect x="380" y="16" width="140" height="24" rx="4" fill="#0B0D10" stroke="#232A34"/>
+  <text x="392" y="33" font-size="11" fill="#8B98A9">16:9 ▾  Undo  Redo</text>
+  <rect x="930" y="14" width="88" height="28" rx="6" fill="#06B6D4"/>
+  <text x="950" y="33" font-size="12" fill="#0B0D10" font-weight="700">Export</text>
+  <circle cx="1160" cy="28" r="12" fill="#232A34"/>
+
+  <!-- Left rail -->
+  <rect x="0" y="56" width="280" height="520" fill="#13171D" stroke="#232A34"/>
+  <text x="20" y="84" font-size="12" fill="#8B98A9" font-weight="600">BRAND VAULT</text>
+  <rect x="20" y="96" width="240" height="64" rx="6" fill="#0B0D10" stroke="#232A34"/>
+  <rect x="20" y="168" width="240" height="64" rx="6" fill="#0B0D10" stroke="#232A34"/>
+  <text x="20" y="256" font-size="12" fill="#8B98A9" font-weight="600">NEWS TICKER LIBRARY</text>
+  <rect x="20" y="268" width="240" height="40" rx="6" fill="#0B0D10" stroke="#06B6D4"/>
+  <rect x="20" y="316" width="240" height="40" rx="6" fill="#0B0D10" stroke="#232A34"/>
+  <rect x="20" y="420" width="240" height="36" rx="6" fill="#06B6D4" opacity="0.15" stroke="#06B6D4"/>
+  <text x="34" y="443" font-size="12" fill="#06B6D4">+ Upload Asset</text>
+
+  <!-- Center stage -->
+  <rect x="280" y="56" width="640" height="340" fill="#000000"/>
+  <rect x="300" y="76" width="600" height="300" fill="#13171D" stroke="#232A34" stroke-dasharray="6 4"/>
+  <text x="600" y="230" font-size="14" fill="#8B98A9" text-anchor="middle">Live Canvas Preview — safe-zone guides + PiP flyer window</text>
+  <rect x="280" y="396" width="640" height="34" fill="#13171D" stroke="#232A34"/>
+  <text x="296" y="417" font-size="11" fill="#06B6D4">▮◀  ▶  00:00:12:04</text>
+
+  <!-- Timeline dock -->
+  <rect x="280" y="430" width="640" height="146" fill="#0B0D10" stroke="#232A34"/>
+  <text x="296" y="450" font-size="11" fill="#8B98A9">Intro</text>
+  <rect x="296" y="456" width="90" height="40" rx="4" fill="#232A34"/>
+  <text x="392" y="450" font-size="11" fill="#8B98A9">Main [PiP + Watermark + Tickers]</text>
+  <rect x="392" y="456" width="340" height="40" rx="4" fill="#06B6D4" opacity="0.35"/>
+  <text x="738" y="450" font-size="11" fill="#8B98A9">Cast</text>
+  <rect x="738" y="456" width="80" height="40" rx="4" fill="#232A34"/>
+  <text x="824" y="450" font-size="11" fill="#8B98A9">Outro</text>
+  <rect x="824" y="456" width="80" height="40" rx="4" fill="#232A34"/>
+  <rect x="296" y="508" width="608" height="18" rx="3" fill="#13171D" stroke="#F59E0B"/>
+  <text x="300" y="521" font-size="10" fill="#F59E0B">Ticker schedule: 0–20s bottom, 10–30s bottom (overlap)</text>
+  <rect x="296" y="534" width="608" height="30" rx="3" fill="#13171D"/>
+  <path d="M296 549 l608 0" stroke="#232A34" stroke-width="1"/>
+  <path d="M310 538 l0 22 M340 538 l0 22 M400 538 l0 22 M520 538 l0 22" stroke="#232A34" stroke-width="1"/>
+
+  <!-- Right inspector -->
+  <rect x="920" y="56" width="280" height="520" fill="#13171D" stroke="#232A34"/>
+  <text x="940" y="84" font-size="12" fill="#8B98A9" font-weight="600">SLOT INSPECTOR — MAIN</text>
+  <text x="940" y="112" font-size="11" fill="#F3F6FA">Trim In / Out</text>
+  <rect x="940" y="120" width="240" height="6" rx="3" fill="#232A34"/>
+  <rect x="940" y="120" width="140" height="6" rx="3" fill="#06B6D4"/>
+  <text x="940" y="156" font-size="11" fill="#F3F6FA">Volume / Mute / Fade</text>
+  <rect x="940" y="164" width="240" height="6" rx="3" fill="#232A34"/>
+  <rect x="940" y="164" width="180" height="6" rx="3" fill="#06B6D4"/>
+  <text x="940" y="200" font-size="11" fill="#F3F6FA">Transition Out</text>
+  <rect x="940" y="208" width="112" height="28" rx="4" fill="#0B0D10" stroke="#06B6D4"/>
+  <text x="952" y="226" font-size="10" fill="#06B6D4">cross_dissolve</text>
+
+  <!-- Missing asset banner (phase 6) -->
+  <rect x="280" y="576" width="920" height="30" fill="#F59E0B" opacity="0.12" stroke="#F59E0B"/>
+  <text x="296" y="596" font-size="11" fill="#F3F6FA">⚠ Intro clip is missing (source asset deleted) —</text>
+  <rect x="640" y="582" width="150" height="18" rx="3" fill="#0B0D10" stroke="#232A34"/>
+  <text x="648" y="595" font-size="10" fill="#8B98A9">Choose a replacement…</text>
+  <rect x="800" y="582" width="90" height="18" rx="3" fill="#06B6D4"/>
+  <text x="818" y="595" font-size="10" fill="#0B0D10" font-weight="700">Relink Asset</text>
+
+  <!-- Bottom status strip -->
+  <rect x="0" y="606" width="1200" height="30" fill="#13171D" stroke="#232A34"/>
+  <text x="20" y="626" font-size="10" fill="#8B98A9">DATA_MODE=mock · Guest User (tenant: guest-demo) · Drive: not connected</text>
+
+  <text x="1200" y="710" font-size="11" fill="#8B98A9" text-anchor="end">Illustrative wireframe — replace with a real screenshot once deployed</text>
+</svg>
