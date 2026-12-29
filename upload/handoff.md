@@ -1,9 +1,9 @@
 # Handoff Log
 
 ## Current Status
-- **Active Phase:** Phase 5 implementation complete; live-service integration verification remains pending.
-- **Last Agent:** Phase 5 — Redis/BullMQ Render Queue, FFmpeg Worker, Scoped API Keys & Export Flow
-- **Build Status:** PASS (`pnpm typecheck`, `pnpm test`, `pnpm build`; 35/35 tests passed; worker Docker image builds). Live service integration is not available in this workspace.
+- **Active Phase:** Phase 6 implementation complete; live-service integration verification remains pending (same limitation as Phase 5 — no reachable Postgres/Redis/S3 in this workspace).
+- **Last Agent:** Phase 6 — Tenant Isolation Verification, Missing-Asset Relink, Rate Limits, Feature-Flag Gating, Render Quotas/Retry Policy, Smoke Tests & Production README
+- **Build Status:** PASS (`pnpm typecheck`, `pnpm test`, `pnpm build`; 73/73 tests passed, 24 routes compiled). Live service integration (Postgres/Redis/S3/OAuth) is not available in this workspace and has not been exercised end-to-end.
 
 ## Completed Work
 - **Phase 1:** Next.js 15 App Router scaffold, Drizzle PostgreSQL schema (10 tables with indexed `tenant_id`, `news_tickers`, `assets.waveform_key`, `render_jobs.poster_key`), `manifest.schema.json` validator, central `switch (process.env.DATA_MODE)` factory (`mock` Guest `guest-demo` | `live`), Google OAuth (`openid email profile https://www.googleapis.com/auth/drive.file`), AES-256-GCM encryption, and idempotent tenant provisioning.
@@ -29,8 +29,18 @@
   - Added render status/download handling and visible retry feedback to the export modal; mock mode continues to simulate progress without materializing artifacts.
   - Added Phase 5 route/compiler/key tests to `tests/phase5.test.ts`.
 
+- **Phase 6:**
+  - **Feature-flag gating (stubs → enforced):** added `src/lib/feature-flags.ts` as the single source of truth for `FEATURE_4K_EXPORT` / `FEATURE_ANIMATED_WATERMARK` / `FEATURE_MULTI_TICKER_OVERLAP`. `assertManifestFeatureGates()` is now called from both `PATCH /api/projects/[id]/manifest` and `POST /api/renders` (403 `FEATURE_GATED` on violation), so the UI and the AI-agent API share one gate. `src/lib/render/presets.ts#isPresetEnabled` now delegates to this registry instead of its own one-off env check.
+  - **Tenant isolation verification checks:** added `assertOwnedByTenant` / `assertAllOwnedByTenant` (`src/db/tenant-scope.ts`) — a defense-in-depth re-check, independent of the `WHERE tenant_id = ...` predicate, that throws `TenantIsolationError` if a query ever returns a row for another tenant. Wired into `live.ts`'s `assets.listByTenant`, `brandKits.listByTenant`, `tickers.listByTenant`, `projects.getById`, `renders.listByProject`, and `renders.getById`.
+  - **Missing-asset relink flow:** `src/lib/missing-assets.ts` (pure `findManifestAssetRefs` / `findMissingAssetRefs` / `applyAssetRelink`), a new `GET /api/projects/[id]/missing-assets` route, and a `MissingAssetBanner.tsx` component wired into `StudioShell` (amber banner + per-slot replacement picker, using the existing `assignSlotAsset` / `updatePipFlyer` / `updateWatermark` store mutators and `ToastProvider`, per `ui-spec.md` §5).
+  - **Rate limits:** `src/lib/rate-limit.ts` — a central `DATA_MODE`-switched limiter (in-memory fixed window for `mock`; Redis `INCR`+`PEXPIRE` fixed window via `ioredis` for `live`, failing open on a Redis error). Wired into `requireSession()` / `requireScopedAccess()` in `src/lib/auth/request.ts`, keyed by `(bucket, tenantId)`, returning `429 RATE_LIMITED` with a `Retry-After` header. Per-scope buckets defined in `RATE_LIMIT_RULES` (e.g. `render:write` 20/min, `uploads:presign` 60/min, `api-keys:write` 10/min). `resetMockStore()` now also resets the in-memory limiter so unrelated tests don't bleed into each other.
+  - **Render quotas:** `src/lib/render/quota.ts` — per-tenant active-job cap (`MAX_ACTIVE_JOBS_PER_TENANT`, counts non-terminal stages) and a monthly render-minutes quota against `tenants.quotaRenderMinutes`, both enforced in `renders.enqueue` (mock + live) and surfaced as `429` with `RENDER_ACTIVE_JOB_CAP` / `RENDER_MONTHLY_MINUTES_EXCEEDED` codes from `POST /api/renders`. The previously-unused `usage_events` ledger is now actually populated: `render-worker.ts` inserts a `render_completed` row (minutes) whenever a job completes.
+  - **Retry / recovery policy:** `RENDER_JOB_DEFAULT_OPTIONS` in `src/lib/render/queue.ts` now sets `attempts: 3` with exponential backoff (was `attempts: 1`). `src/lib/render/state-machine.ts` now allows any non-terminal stage to transition back to `QUEUED` (a requeue-for-retry), so the DB never shows a false permanent `FAILED` while BullMQ still has a backoff retry pending. `render-worker.ts` was updated end-to-end: `processRenderJob` accepts a `willRetry` option and resets to `QUEUED` instead of `FAILED` when attempts remain; the top-level `worker.on('failed', ...)` handler only force-fails the DB row once BullMQ has exhausted all attempts, so it no longer clobbers a pending-retry `QUEUED` reset.
+  - **Smoke tests:** `tests/phase6-smoke.test.ts` exercises the real route handlers together — missing-asset detection → relink via the manifest PATCH route, the `FEATURE_GATED` 403 path, the active-job-cap 429 path, and the rate-limit 429 path — plus `tests/feature-flags.test.ts`, `tests/tenant-isolation.test.ts`, `tests/missing-assets.test.ts`, and `tests/rate-limit.test.ts` as focused unit suites. Total suite: **73/73 passing across 13 files** (was 35 at end of Phase 5).
+  - **Production README:** full rewrite of `README.md` — logo (SVG lockup + large closing logo under `public/brand/`), tech-stack table, real codebase metrics (routes/tables/components/tests/LOC), illustrative UI wireframes under `docs/screenshots/` (clearly labeled as wireframes, not live captures — no browser/screenshot tooling is available in this environment), a features table, setup/quick-start, environment variable reference, architecture diagram, and a "Future features" section listing what remains deliberately stubbed.
+
 ## Environment Variables Added
-- None. Phase 5 uses existing `REDIS_URL`, `API_KEY_PEPPER`, S3, FFmpeg, and worker configuration values; `API_KEY_PEPPER` is now required for production/live key operations.
+- `ioredis` was added as a new **npm dependency** (not an env var) — it backs the live-mode rate limiter, reusing the existing `REDIS_URL`/`getRedisConnectionOptions()` configuration. No new environment variables were introduced in Phase 6; `MAX_ACTIVE_JOBS_PER_TENANT` (already documented in `env.example.md`) is now actually read and enforced.
 
 ## Key Files Created / Updated (Phase 4)
 - `package.json` (`zustand`)
@@ -54,9 +64,27 @@
 - `next.config.ts`, `handoff.md` (relative link to the tracked handoff content)
 - `upload/api-contract.md`, `upload/env.example.md`, `upload/handoff.md`
 
+## Key Files Created / Updated (Phase 6)
+- `src/lib/feature-flags.ts` (new), `src/lib/render/presets.ts`
+- `src/db/tenant-scope.ts`, `src/lib/providers/live.ts`, `src/lib/providers/mock.ts`
+- `src/lib/missing-assets.ts` (new), `src/app/api/projects/[id]/missing-assets/route.ts` (new)
+- `src/components/studio/MissingAssetBanner.tsx` (new), `src/components/studio/StudioShell.tsx`
+- `src/lib/rate-limit.ts` (new), `src/lib/auth/request.ts`, `src/app/api/assets/presign/route.ts`, `src/app/api/api-keys/route.ts`
+- `src/lib/render/quota.ts` (new), `src/lib/render/queue.ts`, `src/lib/render/state-machine.ts`, `src/worker/render-worker.ts`
+- `src/app/api/projects/[id]/manifest/route.ts`, `src/app/api/renders/route.ts`, `src/app/api/feature-flags/route.ts` (new)
+- `package.json`, `pnpm-lock.yaml` (`ioredis`)
+- `tests/feature-flags.test.ts`, `tests/tenant-isolation.test.ts`, `tests/missing-assets.test.ts`, `tests/rate-limit.test.ts`, `tests/phase6-smoke.test.ts` (all new)
+- `README.md` (full rewrite), `public/brand/logo-mark.svg`, `public/brand/logo-lockup.svg`, `public/brand/logo-large.svg` (new), `docs/screenshots/studio-desktop.svg`, `docs/screenshots/studio-mobile.svg`, `docs/screenshots/agent-inspector.svg` (new)
+- `handoff.md`
+
 ## Known Issues / Blockers
-- Live render execution has not been exercised end-to-end in this environment; Redis, PostgreSQL, and S3-compatible storage must be configured in `.env`.
-- Run `pnpm worker:render` or `docker compose -f docker-compose.worker.yml up --build` with `DATA_MODE=live`.
+- Live render execution has not been exercised end-to-end in this environment; Redis, PostgreSQL, and S3-compatible storage must be configured in `.env`. Run `pnpm worker:render` or `docker compose -f docker-compose.worker.yml up --build` with `DATA_MODE=live`.
+- The monthly render-minutes quota and the `usage_events` write-on-completion only run in `live` mode (they query/write via Drizzle+Postgres); `mock` mode only enforces the active-job cap. This mirrors the existing split where `RenderQueueUnavailableError` is also live-only.
+- `FEATURE_ANIMATED_WATERMARK` and `FEATURE_4K_EXPORT` gate manifest/preset *acceptance* only — the FFmpeg compositor itself still treats all watermarks as static and has no dedicated 4K encode path. This matches the "stubbed for MVP" intent in `PROJECT_LITERATURE.md` §2 but is worth flagging explicitly for whoever builds the real encode path later.
+- Screenshots in the new README are labeled, intentionally honest wireframes (SVG), not real captures — no browser/screenshot automation is available in this sandbox. Replace `docs/screenshots/*.svg` with real captures once the app is deployed somewhere reachable.
+- BullMQ 6.9.3 (the pinned version here) has no `Job#discard()` / `UnrecoverableError` escape hatch, so a user-cancelled render may still consume its remaining configured retry attempts before BullMQ stops retrying — each such retry is a cheap no-op (the worker's top-of-function guard returns immediately once the DB row is `FAILED` with `CANCELLED_BY_USER`), but it's not instant. Worth revisiting on a BullMQ upgrade.
 
 ## Next Entry Point
-- Begin Phase 6 hardening: render quotas, retries/recovery policy, real live-service smoke testing, and remaining production hardening.
+- Real live-service smoke testing: stand up Postgres/Redis/S3/Google OAuth (or `docker-compose.worker.yml`) and run through the Phase 6 manual verification checklist in `README.md` against `DATA_MODE=live`, including a forced FFmpeg failure to confirm the retry→requeue→eventual-FAILED path end-to-end with a real BullMQ/Redis backend.
+- Replace the illustrative wireframe screenshots in `docs/screenshots/` with real captures of the deployed app.
+- Consider implementing the still-stubbed encode-side features called out above (animated watermark compositing, a real 4K encode path) if/when they move out of "stubbed" status.
