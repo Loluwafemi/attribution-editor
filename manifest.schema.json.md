@@ -1,1 +1,0 @@
-/home/antigravity/upload/manifest.schema.json.md
