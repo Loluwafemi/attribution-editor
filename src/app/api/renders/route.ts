@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRenderAccess } from '@/lib/auth/request';
+import { assertManifestFeatureGates, FeatureGateError } from '@/lib/feature-flags';
 import { safeValidateManifest } from '@/lib/manifest';
 import { getExportPresetById, isPresetEnabled } from '@/lib/render/presets';
 import { RenderQueueUnavailableError } from '@/lib/render/queue';
+import { RenderQuotaExceededError } from '@/lib/render/quota';
 
 export async function POST(request: NextRequest) {
   const auth = await requireRenderAccess(request.headers);
@@ -27,6 +29,18 @@ export async function POST(request: NextRequest) {
       { error: parsed.error.issues[0]?.message ?? 'Invalid CompositionManifestV1' },
       { status: 400 },
     );
+  }
+
+  try {
+    assertManifestFeatureGates(parsed.data);
+  } catch (error) {
+    if (error instanceof FeatureGateError) {
+      return NextResponse.json(
+        { error: error.message, code: 'FEATURE_GATED', flag: error.flag },
+        { status: 403 },
+      );
+    }
+    throw error;
   }
 
   const presetId = body.preset ?? 'standard_1080p';
@@ -78,6 +92,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: error.message, code: 'RENDER_QUEUE_UNAVAILABLE' },
         { status: 503 },
+      );
+    }
+    if (error instanceof RenderQuotaExceededError) {
+      const retryAfterSec = 60;
+      return NextResponse.json(
+        {
+          error: error.message,
+          code: error.code,
+          retryAfterSec,
+        },
+        { status: 429, headers: { 'Retry-After': String(retryAfterSec) } },
       );
     }
     throw error;

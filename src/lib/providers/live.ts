@@ -31,6 +31,7 @@ import {
   RenderQueueUnavailableError,
 } from '@/lib/render/queue';
 import { isVideoContentType } from '@/lib/uploads';
+import { assertActiveJobCapAvailable } from '@/lib/render/quota';
 import type { DataProviders } from './types';
 import { STAGE_PROGRESS_PCT } from '@/lib/render/state-machine';
 
@@ -553,56 +554,96 @@ export function createLiveProviders(): DataProviders {
       },
       async enqueue(tenantId, input) {
         const db = getDb();
-        const project = await db
-          .select({ id: projects.id })
-          .from(projects)
-          .where(and(withTenant(projects.tenantId, tenantId), eq(projects.id, input.projectId)))
-          .limit(1);
-        if (!project[0]) throw new Error('PROJECT_NOT_FOUND');
+        const result = await db.transaction(async (tx) => {
+          const tenant = await tx
+            .select({ id: tenants.id })
+            .from(tenants)
+            .where(eq(tenants.id, tenantId))
+            .for('update');
+          if (!tenant[0]) throw new Error('TENANT_NOT_FOUND');
 
-        const existing = await db
-          .select()
-          .from(renderJobs)
-          .where(
-            and(
-              withTenant(renderJobs.tenantId, tenantId),
-              eq(renderJobs.idempotencyKey, input.idempotencyKey),
-            ),
-          )
-          .limit(1);
-        if (existing[0]) return { job: existing[0], deduplicated: true };
+          const project = await tx
+            .select({ id: projects.id })
+            .from(projects)
+            .where(and(withTenant(projects.tenantId, tenantId), eq(projects.id, input.projectId)))
+            .limit(1);
+          if (!project[0]) throw new Error('PROJECT_NOT_FOUND');
 
-        const jobId = `job_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
-        const validated = validateManifest({ ...input.manifest, tenantId });
-        const inserted = await db
-          .insert(renderJobs)
-          .values({
-            id: jobId,
-            tenantId,
-            projectId: input.projectId,
-            idempotencyKey: input.idempotencyKey,
-            manifestSnapshotJson: validated as unknown as Record<string, unknown>,
-            preset: input.preset,
-            stage: 'QUEUED',
-            progressPct: STAGE_PROGRESS_PCT.QUEUED,
-          })
-          .onConflictDoNothing({
-            target: [renderJobs.tenantId, renderJobs.idempotencyKey],
-          })
-          .returning({
-            id: renderJobs.id,
-            tenantId: renderJobs.tenantId,
-            projectId: renderJobs.projectId,
-            idempotencyKey: renderJobs.idempotencyKey,
-            stage: renderJobs.stage,
-            progressPct: renderJobs.progressPct,
-            outputKey: renderJobs.outputKey,
-            posterKey: renderJobs.posterKey,
-            errorCode: renderJobs.errorCode,
-          });
-        if (!inserted[0]) {
-          const raced = await db
-            .select()
+          const existing = await tx
+            .select({
+              id: renderJobs.id,
+              tenantId: renderJobs.tenantId,
+              projectId: renderJobs.projectId,
+              idempotencyKey: renderJobs.idempotencyKey,
+              stage: renderJobs.stage,
+              progressPct: renderJobs.progressPct,
+              outputKey: renderJobs.outputKey,
+              posterKey: renderJobs.posterKey,
+              errorCode: renderJobs.errorCode,
+            })
+            .from(renderJobs)
+            .where(
+              and(
+                withTenant(renderJobs.tenantId, tenantId),
+                eq(renderJobs.idempotencyKey, input.idempotencyKey),
+              ),
+            )
+            .limit(1);
+          if (existing[0]) return { job: existing[0], deduplicated: true };
+
+          const activeJobs = await tx
+            .select({ stage: renderJobs.stage })
+            .from(renderJobs)
+            .where(
+              and(
+                withTenant(renderJobs.tenantId, tenantId),
+                notInArray(renderJobs.stage, ['COMPLETED', 'FAILED']),
+              ),
+            );
+          assertActiveJobCapAvailable(activeJobs.map((job) => job.stage));
+
+          const jobId = `job_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+          const validated = validateManifest({ ...input.manifest, tenantId });
+          const inserted = await tx
+            .insert(renderJobs)
+            .values({
+              id: jobId,
+              tenantId,
+              projectId: input.projectId,
+              idempotencyKey: input.idempotencyKey,
+              manifestSnapshotJson: validated as unknown as Record<string, unknown>,
+              preset: input.preset,
+              stage: 'QUEUED',
+              progressPct: STAGE_PROGRESS_PCT.QUEUED,
+            })
+            .onConflictDoNothing({
+              target: [renderJobs.tenantId, renderJobs.idempotencyKey],
+            })
+            .returning({
+              id: renderJobs.id,
+              tenantId: renderJobs.tenantId,
+              projectId: renderJobs.projectId,
+              idempotencyKey: renderJobs.idempotencyKey,
+              stage: renderJobs.stage,
+              progressPct: renderJobs.progressPct,
+              outputKey: renderJobs.outputKey,
+              posterKey: renderJobs.posterKey,
+              errorCode: renderJobs.errorCode,
+            });
+          if (inserted[0]) return { job: inserted[0], deduplicated: false };
+
+          const raced = await tx
+            .select({
+              id: renderJobs.id,
+              tenantId: renderJobs.tenantId,
+              projectId: renderJobs.projectId,
+              idempotencyKey: renderJobs.idempotencyKey,
+              stage: renderJobs.stage,
+              progressPct: renderJobs.progressPct,
+              outputKey: renderJobs.outputKey,
+              posterKey: renderJobs.posterKey,
+              errorCode: renderJobs.errorCode,
+            })
             .from(renderJobs)
             .where(
               and(
@@ -613,13 +654,14 @@ export function createLiveProviders(): DataProviders {
             .limit(1);
           if (!raced[0]) throw new Error('IDEMPOTENCY_LOOKUP_FAILED');
           return { job: raced[0], deduplicated: true };
-        }
+        });
+        if (result.deduplicated) return result;
 
         try {
           await getRenderQueue().add(
             'render',
-            { tenantId, jobId },
-            { jobId },
+            { tenantId, jobId: result.job.id },
+            { jobId: result.job.id },
           );
         } catch (error) {
           await db
@@ -631,12 +673,14 @@ export function createLiveProviders(): DataProviders {
               errorMessage: error instanceof Error ? error.message : 'Redis queue unavailable',
               updatedAt: new Date(),
             })
-            .where(and(withTenant(renderJobs.tenantId, tenantId), eq(renderJobs.id, jobId)));
+            .where(
+              and(withTenant(renderJobs.tenantId, tenantId), eq(renderJobs.id, result.job.id)),
+            );
           throw new RenderQueueUnavailableError({
             cause: error instanceof Error ? error : undefined,
           });
         }
-        return { job: inserted[0], deduplicated: false };
+        return result;
       },
       async cancel(tenantId, jobId) {
         const db = getDb();

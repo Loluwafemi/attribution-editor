@@ -13,6 +13,7 @@ import {
   verifyApiKeyHash,
 } from '@/lib/auth/api-keys';
 import { getNextHappyPathStage, STAGE_PROGRESS_PCT } from '@/lib/render/state-machine';
+import { assertActiveJobCapAvailable } from '@/lib/render/quota';
 import { generateSyntheticWaveformPeaks, isVideoContentType } from '@/lib/uploads';
 import type {
   ApiKeyRecord,
@@ -576,6 +577,11 @@ export function createMockProviders(): DataProviders {
         if (existing) {
           return { job: { ...existing }, deduplicated: true };
         }
+        assertActiveJobCapAvailable(
+          store.renders
+            .filter((job) => job.tenantId === tenantId)
+            .map((job) => job.stage),
+        );
         const jobId = `job_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
         const job: RenderJobRecord = {
           id: jobId,

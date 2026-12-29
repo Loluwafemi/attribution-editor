@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { assertManifestFeatureGates, FeatureGateError } from '@/lib/feature-flags';
 import { requireScopedAccess } from '@/lib/auth/request';
 import { safeValidateManifest } from '@/lib/manifest';
 
@@ -21,6 +22,18 @@ export async function PATCH(
       },
       { status: 400 },
     );
+  }
+
+  try {
+    assertManifestFeatureGates(parsed.data);
+  } catch (error) {
+    if (error instanceof FeatureGateError) {
+      return NextResponse.json(
+        { error: error.message, code: 'FEATURE_GATED', flag: error.flag },
+        { status: 403 },
+      );
+    }
+    throw error;
   }
 
   const { id } = await context.params;
