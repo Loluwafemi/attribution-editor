@@ -1,0 +1,31 @@
+<svg width="640" height="160" viewBox="0 0 640 160" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="aveAccent2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="160" rx="24" fill="#0B0D10"/>
+  <rect x="1" y="1" width="638" height="158" rx="23" fill="none" stroke="#232A34" stroke-width="2"/>
+
+  <!-- icon (reuse of logo-mark, inlined) -->
+  <g transform="translate(16,16)">
+    <rect width="128" height="128" rx="26" fill="#0B0D10"/>
+    <circle cx="64" cy="64" r="43" fill="none" stroke="#232A34" stroke-width="5"/>
+    <path d="M64 21 A43 43 0 0 1 105.5 76" fill="none" stroke="url(#aveAccent2)" stroke-width="5" stroke-linecap="round"/>
+    <g transform="translate(37,42)">
+      <rect x="0" y="9" width="54" height="37" rx="5" fill="#13171D" stroke="#06B6D4" stroke-width="2"/>
+      <path d="M0 18 L54 9 L54 19 L0 27 Z" fill="#13171D" stroke="#06B6D4" stroke-width="2" stroke-linejoin="round"/>
+      <circle cx="27" cy="33" r="7" fill="none" stroke="#F3F6FA" stroke-width="2"/>
+      <path d="M27 29 L27 33 L30 36" stroke="#F3F6FA" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+
+  <!-- wordmark -->
+  <text x="168" y="78" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="40" font-weight="700" fill="#F3F6FA">
+    Attribution
+  </text>
+  <text x="168" y="122" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="40" font-weight="700" fill="#06B6D4">
+    Video Editor
+  </text>
+</svg>
