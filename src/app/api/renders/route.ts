@@ -31,18 +31,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  try {
-    assertManifestFeatureGates(parsed.data);
-  } catch (error) {
-    if (error instanceof FeatureGateError) {
-      return NextResponse.json(
-        { error: error.message, code: 'FEATURE_GATED', flag: error.flag },
-        { status: 403 },
-      );
-    }
-    throw error;
-  }
-
   const presetId = body.preset ?? 'standard_1080p';
   const preset = getExportPresetById(presetId);
   if (!preset) {
@@ -58,6 +46,18 @@ export async function POST(request: NextRequest) {
   const project = await auth.providers.projects.getById(auth.session.tenantId, body.projectId);
   if (!project) {
     return NextResponse.json({ error: 'Project not found' }, { status: 404 });
+  }
+
+  try {
+    assertManifestFeatureGates(parsed.data);
+  } catch (error) {
+    if (error instanceof FeatureGateError) {
+      return NextResponse.json(
+        { error: error.message, code: 'FEATURE_GATED', flag: error.flag },
+        { status: 403 },
+      );
+    }
+    throw error;
   }
 
   const idempotencyKey = request.headers.get('Idempotency-Key')?.trim();
@@ -95,14 +95,9 @@ export async function POST(request: NextRequest) {
       );
     }
     if (error instanceof RenderQuotaExceededError) {
-      const retryAfterSec = 60;
       return NextResponse.json(
-        {
-          error: error.message,
-          code: error.code,
-          retryAfterSec,
-        },
-        { status: 429, headers: { 'Retry-After': String(retryAfterSec) } },
+        { error: error.message, code: error.code },
+        { status: 429, headers: { 'Retry-After': '60' } },
       );
     }
     throw error;

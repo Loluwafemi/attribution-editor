@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { assertManifestFeatureGates, FeatureGateError } from '@/lib/feature-flags';
 import { requireScopedAccess } from '@/lib/auth/request';
+import { assertManifestFeatureGates, FeatureGateError } from '@/lib/feature-flags';
 import { safeValidateManifest } from '@/lib/manifest';
 
 export async function PATCH(
