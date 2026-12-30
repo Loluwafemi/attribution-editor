@@ -42,3 +42,10 @@ Never use native browser `alert()`, `confirm()`, or `prompt()`.
 - **Empty Ticker Track:** Clear CTA (`+ Add Ticker to Timeline`) allowing multi-select from saved `news_tickers` and quick `startSec` / `endSec` inputs.
 - **Time-Window Overlap Hint:** Non-blocking warning badge if two tickers share the same `position` (`top` or `bottom`) during overlapping seconds.
 - **Drive Token Expired:** Non-blocking amber banner/pill with one-click `Reconnect Google Drive` CTA.
+
+## 6. Creator Usage & Billing
+- **Navigation:** Add Usage & Billing to the account/workspace navigation, outside the timeline workspace. Keep the editor focused; do not use persistent upsell overlays.
+- **Usage page:** Show plan, subscription state, available compute credits, current-period consumption, usage history, and upgrade/manage-billing actions. Clearly distinguish one-time signup credits from recurring plan credits.
+- **Plan comparison:** Compare Free, Basic, Premium, Max, and Pro using configured entitlements. Do not display invented prices, credit amounts, or limits.
+- **Export estimate:** Before enqueue, show the server-computed estimated credit cost. After render, show actual credits charged and explain any estimate difference. At insufficient balance, explain that the render was not queued and show the configured next step.
+- **States:** Provide responsive loading, empty, payment-required, payment-failed, canceled-subscription, insufficient-credit, and recoverable billing-provider error states. Use `ToastProvider` for non-blocking updates and existing feedback primitives for actions.

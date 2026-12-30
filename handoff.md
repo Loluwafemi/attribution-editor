@@ -1,7 +1,15 @@
 # Handoff Log
 
+## Documentation Update — Phase 7 Preparation
+- **Status:** Phase 7 prompt and supporting architecture/product instructions are prepared; Phase 7 implementation has not started.
+- **Files updated:** `Prompt.md`, `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `PROJECT_LITERATURE.md`, `architecture.md`, `ui-spec.md`, `api-contract.md`, and `handoff.md`.
+- **Environment variables added:** None. Add and document Stripe and credit configuration only alongside the implementation that consumes it.
+- **Decisions recorded:** Compute credits are metered independently of video duration; plans are Free, Basic, Premium, Max, and Pro; Stripe is the live subscription provider; prices, signup grants, and credit allowances must be configured rather than invented.
+- **Known limitation:** This update is documentation-only. Billing, credit metering, plan UI, and live Stripe integration are not implemented or verified.
+- **Next entry point:** After approval, execute the `Phase 7 — Creator Credits, Plans & Billing` prompt in `Prompt.md`.
+
 ## Current Status
-- **Active Phase:** Phase 6 implementation complete; live-service integration verification remains pending (same limitation as Phase 5 — no reachable Postgres/Redis/S3 in this workspace).
+- **Active Phase:** Phase 6 implementation complete; Phase 7 prompt/documentation prepared but implementation not started. Live-service integration verification remains pending (no reachable Postgres/Redis/S3 in this workspace).
 - **Last Agent:** Phase 6 — Tenant Isolation Verification, Missing-Asset Relink, Rate Limits, Feature-Flag Gating, Render Quotas/Retry Policy, Smoke Tests & Production README
 - **Build Status:** PASS (`pnpm typecheck`, `pnpm test`, `pnpm build`; 73/73 tests passed, 24 routes compiled). Live service integration (Postgres/Redis/S3/OAuth) is not available in this workspace and has not been exercised end-to-end.
 

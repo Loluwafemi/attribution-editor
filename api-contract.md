@@ -39,3 +39,11 @@ Run the separate render worker with `pnpm worker:render` or `docker compose -f d
 - `GET /api/api-keys` — List masked keys.
 - `POST /api/api-keys` — Create scoped key (`render:write`, `assets:read`, `projects:write`, `tickers:write`). Returns plaintext token **once**.
 - `DELETE /api/api-keys/:id` — Revoke key.
+
+## Billing & Usage (Phase 7)
+- `GET /api/billing/summary` — Tenant-authenticated plan, subscription status, available credits, and current-period usage.
+- `GET /api/usage` — Tenant-authenticated, paginated usage and credit-ledger history.
+- `POST /api/billing/checkout` — Creates a checkout session for a server-selected plan; client input must not select a price or entitlement.
+- `POST /api/billing/portal` — Creates a customer billing-portal session for the authenticated tenant.
+- `POST /api/webhooks/stripe` — Verifies the Stripe signature and processes subscription events idempotently. Resolve the tenant from the verified provider-customer mapping; do not trust client-supplied tenant IDs.
+- Render estimate endpoint — Returns a server-computed credit estimate for the authenticated tenant and validated manifest/preset. Enqueue uses the same calculator and reserves credits atomically.

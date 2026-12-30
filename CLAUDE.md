@@ -17,6 +17,7 @@ You are a Senior Full-Stack Engineer collaborating on **Attribution Video Editor
 - **Self-Sufficient Editor Core (No NLE Bloat):** Include Undo/Redo (`Ctrl+Z`/`Ctrl+Shift+Z`), J/K/L & `Space` playback, Trim In/Out, magnetic snapping, audio waveforms, per-slot volume/mute/fade, basic transitions (`cut`, `cross_dissolve`, `fade_to_black`), aspect ratio switcher (`16:9`, `9:16`, `1:1`), autosave, and export presets. Skip multi-cam, 3D tracking, and node-based VFX.
 - **Security:** Never hardcode secrets, never commit `.env`, and validate all uploaded MIME types/sizes and Google OAuth scopes (`openid email profile https://www.googleapis.com/auth/drive.file`).
 - **Graceful Degradation:** Handle expired Google Drive tokens, missing/unlinked assets, failed uploads, and failed render jobs with clear error codes and user-facing toasts.
+- **Billing & Compute Credits:** Credits represent compute consumption, not video duration. Never trust client-supplied costs, balances, plan entitlements, or tenant IDs. Keep credit accounting append-only, idempotent, integer-based, and tenant-scoped; reserve before enqueue and reconcile after rendering. Do not invent prices, signup grants, or plan allowances.
 
 ## Testing & Mock / Live Data Mode Rules
 - **Mandatory Tests for Critical Operations:** Write and run automated tests (e.g., `vitest` / `pnpm test`) for every critical path to prevent bugs and regressions before completing a phase:
@@ -26,9 +27,10 @@ You are a Senior Full-Stack Engineer collaborating on **Attribution Video Editor
   - Render pipeline idempotency (`Idempotency-Key`), state transitions (`QUEUED → COMPLETED | FAILED`), and FFmpeg filtergraph compilation (trim, transitions, audio ducking, timed tickers).
   - Undo/Redo stack, Trim In/Out bounds, and ticker overlap detection.
 - **Mock vs. Real-Time Switch (`DATA_MODE`):** All repository/service providers MUST route through a single factory using a `switch (process.env.DATA_MODE)` statement (`'mock'` | `'live'`):
-  - `case 'mock'`: Returns deterministic fixture data (sample `CompositionManifestV1`, Brand Vault assets, synthetic waveform peaks, `news_tickers`, simulated render progress) and provisions a safe **Guest User** (`tenant_id: 'guest-demo'`) so the full app works without external DB/S3/Google OAuth credentials.
-  - `case 'live'`: Connects to real-time PostgreSQL, Redis, S3/R2/MinIO, and Google OAuth/Drive sync.
+  - `case 'mock'`: Returns deterministic fixture data (sample `CompositionManifestV1`, Brand Vault assets, synthetic waveform peaks, `news_tickers`, simulated render progress, and billing fixtures) and provisions a safe **Guest User** (`tenant_id: 'guest-demo'`) so the full app works without external DB/S3/Google OAuth/billing credentials. Mock billing must not call external services.
+  - `case 'live'`: Connects to real-time PostgreSQL, Redis, S3/R2/MinIO, Google OAuth/Drive sync, and the configured billing provider.
   - Never scatter `if (isMock)` checks across UI components or route handlers—always resolve through the central `switch`-based provider factory.
+- **Billing tests:** When billing is touched, test tenant isolation, ledger invariants, idempotent grants/reservations/settlements/refunds, insufficient-credit behavior, webhook signature/replay handling, and that mock mode makes no external billing calls.
 
 ## UI/UX Rules
 - **Theme:** High-contrast Creator Dark ("Studio Slate" charcoal canvas + electric cyan/amber accents strictly for attribution, safe zones, and render status).
