@@ -1,5 +1,6 @@
 import { Worker, type Job } from 'bullmq';
 import { and, eq, inArray, notInArray } from 'drizzle-orm';
+import crypto from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { extname, join } from 'node:path';
@@ -7,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { getDb } from '@/db';
-import { assets, newsTickers, renderJobs } from '@/db/schema';
+import { assets, newsTickers, renderJobs, usageEvents } from '@/db/schema';
 import {
   buildRenderOutputKey,
   buildRenderPosterKey,
@@ -124,7 +125,15 @@ async function runFfmpeg(
 export async function processRenderJob(
   payload: WorkerJobPayload,
   callbacks: WorkerCallbacks,
-): Promise<{ ok: boolean; outputPath?: string; posterPath?: string; errorCode?: string }> {
+  options?: { willRetry?: boolean },
+): Promise<{
+  ok: boolean;
+  outputPath?: string;
+  posterPath?: string;
+  errorCode?: string;
+  totalDurationSec?: number;
+  requeuedForRetry?: boolean;
+}> {
   const ffmpegPath = process.env.FFMPEG_PATH ?? 'ffmpeg';
   const timeoutMs = positiveTimeoutMs();
   let current: RenderStage = 'QUEUED';
@@ -178,6 +187,7 @@ export async function processRenderJob(
       ok: true,
       outputPath: payload.outputPath,
       posterPath: payload.posterPath,
+      totalDurationSec: plan.totalDurationSec,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : '';
@@ -186,10 +196,12 @@ export async function processRenderJob(
       : message === 'RENDER_TIMEOUT'
         ? 'RENDER_TIMEOUT'
         : 'FFMPEG_FAILED';
+    const cancelled = errorCode === 'CANCELLED_BY_USER';
+    const willRequeue = !cancelled && options?.willRetry === true;
     if (!isTerminalStage(current)) {
-      await transition('FAILED', errorCode);
+      await transition(willRequeue ? 'QUEUED' : 'FAILED', errorCode);
     }
-    return { ok: false, errorCode };
+    return { ok: false, errorCode, requeuedForRetry: willRequeue };
   }
 }
 
@@ -307,6 +319,9 @@ async function processQueuedRender(
     audioBitrateKbps: preset.audioBitrateKbps,
   };
 
+  const maxAttempts = queueJob.opts.attempts ?? 1;
+  const willRetry = queueJob.attemptsMade + 1 < maxAttempts;
+
   try {
     const result = await processRenderJob(renderPayload, {
       onStageChange: async (stage, errorCode) => {
@@ -395,9 +410,26 @@ async function processQueuedRender(
           .returning({ id: renderJobs.id });
         if (updated.length === 0) throw new Error('RENDER_STATE_CHANGED');
       },
-    });
+    }, { willRetry });
 
-    if (!result.ok) throw new Error(result.errorCode ?? 'FFMPEG_FAILED');
+    if (!result.ok) {
+      // If result.requeuedForRetry is true, processRenderJob already reset
+      // the DB stage back to QUEUED (see state-machine.ts). Rethrowing here
+      // either way lets BullMQ count this attempt as failed and apply its
+      // configured exponential backoff before the next attempt runs.
+      throw new Error(result.errorCode ?? 'FFMPEG_FAILED');
+    }
+
+    if (typeof result.totalDurationSec === 'number' && result.totalDurationSec > 0) {
+      await db.insert(usageEvents).values({
+        id: `usage_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`,
+        tenantId,
+        eventType: 'render_completed',
+        quantity: result.totalDurationSec / 60,
+        unit: 'minutes',
+        metadataJson: { jobId, preset: row.preset },
+      });
+    }
   } catch (error) {
     if (!isTerminalStage(currentStage)) {
       const message = error instanceof Error ? error.message : 'RENDER_FAILED';
@@ -406,8 +438,14 @@ async function processQueuedRender(
         : message === 'RENDER_TIMEOUT'
           ? 'RENDER_TIMEOUT'
           : 'RENDER_FAILED';
+      const cancelled = errorCode === 'CANCELLED_BY_USER';
+      // Note: this BullMQ version has no Job#discard()/UnrecoverableError
+      // escape hatch, so a cancelled job may still consume its remaining
+      // configured attempts. Each retry is a cheap no-op though: the guard
+      // at the top of this function returns immediately once the DB stage
+      // is FAILED with CANCELLED_BY_USER, so no extra render work happens.
       try {
-        await updateStage('FAILED', errorCode);
+        await updateStage(cancelled || !willRetry ? 'FAILED' : 'QUEUED', errorCode);
       } catch (updateError) {
         if (!(await isCancelled())) throw updateError;
       }
@@ -430,7 +468,17 @@ export function startRenderWorker(): Worker<RenderQueuePayload> {
   );
   worker.on('failed', (queueJob, error) => {
     if (!queueJob) return;
-    console.error(`Render job ${queueJob.id} failed`, error);
+    const maxAttempts = queueJob.opts.attempts ?? 1;
+    const exhausted = queueJob.attemptsMade >= maxAttempts;
+    console.error(
+      `Render job ${queueJob.id} failed (attempt ${String(queueJob.attemptsMade)}/${String(maxAttempts)})`,
+      error,
+    );
+    if (!exhausted) {
+      // A retry with backoff is still pending; processQueuedRender already
+      // reset the DB stage to QUEUED for this case. Don't overwrite it here.
+      return;
+    }
     void getDb()
       .update(renderJobs)
       .set({
