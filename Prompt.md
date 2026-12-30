@@ -52,3 +52,62 @@ S3_SECRET_ACCESS_KEY=
 # Worker / Webhook
 WORKER_SHARED_SECRET=
 RENDER_WEBHOOK_URL=
+```
+
+---
+
+# Phase 7 — Creator Credits, Plans & Billing
+
+## Role and phase discipline
+You are continuing the existing Attribution Video Editor repository. Implement Phase 7 only. Read `AGENTS.md`, `CLAUDE.md`, `PROJECT_LITERATURE.md`, `architecture.md`, `ui-spec.md`, `manifest.schema.json`, `api-contract.md`, `README.md`, `.env.example`, and `handoff.md` before making changes. Inspect the existing provider factory, render queue/worker, tenant schema, usage-event writes, auth, UI shell, and tests before designing changes.
+
+Begin with the required concise 5-line plan. Do not proceed to another phase without approval.
+
+## Goal
+Deliver a trustworthy creator-facing experience for signup credits, compute-credit usage, Basic/Premium/Max/Pro plans, subscription checkout, and billing management. Meter render compute costs accurately enough to reserve credits before enqueue and reconcile actual usage afterward.
+
+## Decisions and boundaries
+- Use Stripe Checkout, Customer Portal, and verified webhooks for live subscriptions.
+- Route billing through the existing single `switch (process.env.DATA_MODE)` provider factory. `mock` must provide deterministic billing fixtures and never call Stripe; `live` uses Stripe.
+- Do not invent prices, monthly credit grants, signup-credit amounts, or expiry/rollover policy. Put required values in validated, documented server-side configuration. Missing live configuration must fail clearly, never silently substitute mock data or zero-cost billing.
+- Credits represent compute cost, not video duration. Use integer credit units and a versioned, server-side cost calculator. Inspect what the render worker can measure before selecting its inputs; document the model and limitations.
+- Do not trust client-submitted cost, credit balance, plan, subscription state, or tenant ID. Resolve tenant identity from verified auth/provider records.
+- No surprise overages: prevent new renders when available credits cannot cover the reservation and explain the next step to the user.
+- Do not build the admin console, AI moderator, credit top-ups, or unrelated editor features in this phase.
+- Keep all operational data tenant-scoped. Verify signed billing webhooks and make event processing idempotent. A webhook may resolve the tenant from a verified provider-customer mapping; all subsequent operational reads and writes must be tenant-scoped.
+- Preserve the existing manifest as the render source of truth. Do not add an ad-hoc render payload.
+
+## Required implementation
+1. **Plan and billing model**
+   - Support `free`, `basic`, `premium`, `max`, and `pro` without destructive migration of existing tenants.
+   - Represent subscription status and provider customer/subscription identifiers safely; store no card data.
+   - Define a typed plan/entitlement registry for monthly included credits and existing feature/concurrency limits. Numeric commercial values must be configurable, not guessed.
+   - Add validated environment configuration and `.env.example` entries for Stripe credentials/webhook secret, provider price IDs, and required credit-grant/cost settings. Never add real secrets.
+2. **Credit accounting and metering**
+   - Implement an append-only, tenant-scoped credit ledger with idempotent entries for signup grant, subscription grant/renewal, render reservation, render capture, reservation release, refund, and expiry if configured.
+   - Make reservation and render enqueue atomic/idempotent so retries cannot double-reserve or spend below zero.
+   - Estimate before enqueue using the same server-side calculator used for settlement. At completion, reconcile against measured worker usage and release unused reservation.
+   - Refund platform-caused failures; charge only actual compute for user-caused failures or cancellations after work starts. Avoid charging twice on retries.
+   - Make signup and monthly grants idempotent. Grant at the tenant/account boundary, not once per user in a shared workspace.
+3. **Creator UI**
+   - Add responsive Usage & Billing pages consistent with Studio Slate and existing UI primitives.
+   - Show current plan, subscription state, available credits, current-period consumption, usage history, and clear upgrade/manage-billing actions.
+   - Compare Free/Basic/Premium/Max/Pro using configured entitlements; distinguish signup credits from recurring plan credits.
+   - In Export, show a server-computed estimated credit cost before render submission; after completion show actual charge and link to usage details. Explain reservation/reconciliation and prevent surprise overages.
+   - Handle loading, empty, payment-required, payment-failed, canceled-subscription, insufficient-credit, and provider-error states accessibly. Do not interrupt editing with persistent upsell overlays.
+4. **API and provider contracts**
+   - Add tenant-authenticated endpoints for billing summary/usage, checkout session creation, and billing portal session creation.
+   - Add a verified Stripe webhook endpoint with signature verification, replay/idempotency protection, and safe subscription-state synchronization.
+   - Add or adapt a render-estimate endpoint so the UI estimate and enqueue use the same validated manifest, preset, tenant, and calculator.
+   - Update API contract, architecture, UI spec, README, `.env.example`, and `handoff.md` to match the implementation.
+
+## Acceptance and tests
+Add focused automated tests for:
+- credit ledger invariants, integer arithmetic, idempotency, and tenant isolation;
+- signup and monthly grants occurring only once;
+- estimate/reservation/settlement, insufficient credits, failure refunds, cancellation, and retry behavior;
+- webhook signature rejection, duplicate/replayed events, and subscription transitions;
+- mock/live provider selection and proof that mock mode makes no external billing calls;
+- API authorization, tenant scoping, and payment/error UI states.
+
+Run `pnpm typecheck && pnpm test && pnpm build`. Update `handoff.md` with exact changed files, env vars, verified commands, known limitations, and the next phase entry point. End with a 3–5 item manual verification checklist covering `DATA_MODE=mock` and `DATA_MODE=live`; do not claim live billing was verified unless real Stripe configuration was available.

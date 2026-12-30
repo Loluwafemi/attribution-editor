@@ -7,7 +7,10 @@ As AI-generated videos and animations flood the internet, creators routinely pub
 **Attribution Video Editor** is a web-first, multi-tenant **post-production wrapper** designed for both **human creators** and **AI agents**. It pairs a deterministic **5-slot assembly pipeline** and **customizable multi-ticker scheduler** with essential editor ergonomics (Undo/Redo, Trim In/Out, Waveforms, Aspect Ratio Presets, Transitions, Autosave, and Keyboard Shortcuts) so creators stay inside one self-sufficient tool.
 
 ### Monetization Philosophy (Non-Blocking)
-- **Core Assembly (Free):** Basic intro/outro concat, trim/transitions, static corner watermark, single basic news ticker, 1080p export.
+- **Signup Credits:** New accounts receive a configurable, one-time compute-credit grant. Credits are consumed by measured render compute, not video duration.
+- **Paid Plans:** Basic, Premium, Max, and Pro plans include configurable monthly compute credits and feature/concurrency entitlements. Prices and credit allowances are launch configuration, not hardcoded assumptions.
+- **No Surprise Overages:** Estimate and reserve credits before enqueue, reconcile against measured worker usage, and prevent new renders when the tenant cannot cover the reservation. Do not charge overages automatically.
+- **Billing Provider:** Stripe is the live subscription provider for checkout, customer billing management, and verified subscription webhooks. Mock mode must remain deterministic and make no external billing calls.
 - **Feature-Gated Upgrades (Stubbed for MVP):** Animated watermarks, multi-ticker overlapping schedules & custom ticker themes, PiP ad-flyer templates, CSV/JSON auto-generated scrolling credits, 4K export, high-concurrency API batch rendering.
 
 ## 3. Asset Types & Overlays
@@ -48,3 +51,4 @@ As AI-generated videos and animations flood the internet, creators routinely pub
 4. **Phase 4 — Assembly Timeline & Manifest:** 5-slot editor with Trim In/Out, snapping, waveforms, Undo/Redo, autosave, aspect ratio switcher, PiP Flyer calibrator, Watermark safe-zone preview, multi-ticker scheduler, transitions, JSON/Agent Inspector modal.
 5. **Phase 5 — Queue, FFmpeg Worker & Agent API:** Redis worker state machine, FFmpeg filtergraph compiler (trim, transitions, audio fades/ducking, aspect ratio fit/fill, timed scrolling tickers, poster frame), idempotent REST/OpenAPI endpoints + API keys, export presets, live progress toasts.
 6. **Phase 6 — Hardening & Handoff:** Tenant isolation checks, missing-asset relink flow, rate limits, feature-flag stubs, smoke tests, production `README.md`.
+7. **Phase 7 — Creator Credits, Plans & Billing:** Compute-cost metering and idempotent credit ledger; configurable signup and plan grants; Stripe subscription lifecycle; creator-facing Usage & Billing pages and pre-render estimates; mock/live billing providers; tests and production documentation.
