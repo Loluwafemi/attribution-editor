@@ -14,6 +14,7 @@ import {
 } from '@/lib/auth/api-keys';
 import { getNextHappyPathStage, STAGE_PROGRESS_PCT } from '@/lib/render/state-machine';
 import { assertActiveJobCapAvailable } from '@/lib/render/quota';
+import { resetRateLimiterForTests } from '@/lib/rate-limit';
 import { generateSyntheticWaveformPeaks, isVideoContentType } from '@/lib/uploads';
 import type {
   ApiKeyRecord,
@@ -336,6 +337,9 @@ export function resetMockStore() {
     apiKeyHashes: new Map(),
     driveByKey: new Map([[`${GUEST_TENANT_ID}:${GUEST_SESSION_USER.userId}`, createSeedDriveState()]]),
   };
+  // Keep the in-memory rate limiter (mock/dev backend) from accumulating
+  // counts across unrelated tests that each reset the mock store.
+  resetRateLimiterForTests();
 }
 
 export function createMockProviders(): DataProviders {
@@ -578,9 +582,7 @@ export function createMockProviders(): DataProviders {
           return { job: { ...existing }, deduplicated: true };
         }
         assertActiveJobCapAvailable(
-          store.renders
-            .filter((job) => job.tenantId === tenantId)
-            .map((job) => job.stage),
+          store.renders.filter((j) => j.tenantId === tenantId).map((j) => j.stage),
         );
         const jobId = `job_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
         const job: RenderJobRecord = {
