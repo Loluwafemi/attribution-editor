@@ -122,7 +122,7 @@ Run `pnpm test` yourself at any time to reproduce the test metric above.
 
 ```bash
 pnpm install
-cp env.example.md .env.local   # see "Environment" below
+cp .env.example .env.local   # see "Environment" below
 pnpm dev
 ```
 
@@ -157,7 +157,7 @@ As of this Phase 6 hardening pass, all three commands pass clean: **73/73 tests*
 
 ## Environment
 
-Full reference lives in [`env.example.md`](./env.example.md). Copy it to `.env.local` and fill in real values before switching to `DATA_MODE=live`.
+Full reference lives in [`.env.example`](./.env.example). Copy it to `.env.local` and fill in real values before switching to `DATA_MODE=live`.
 
 | Variable | Purpose |
 |---|---|
