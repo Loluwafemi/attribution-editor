@@ -43,6 +43,7 @@ import { DriveSyncModal } from './DriveSyncModal';
 import { ExportModal } from './ExportModal';
 import { JsonInspectorModal } from './JsonInspectorModal';
 import { KeyboardShortcutsModal } from './KeyboardShortcutsModal';
+import { MissingAssetBanner } from './MissingAssetBanner';
 import { PreviewStage } from './PreviewStage';
 import { SlotInspector } from './SlotInspector';
 import { TickerBuilderModal } from './TickerBuilderModal';
@@ -555,6 +556,8 @@ export function StudioShell({
           </button>
         </div>
       </header>
+
+      <MissingAssetBanner projectId={projectId} assets={assets} />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <aside className="hidden w-[280px] shrink-0 border-r border-studio-border bg-studio-panel lg:block">
